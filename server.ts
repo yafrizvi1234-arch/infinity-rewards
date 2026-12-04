@@ -11,6 +11,10 @@ import {
   requireAdmin,
   requireAuth,
 } from './src/middleware/auth.ts';
+import {
+  createProxyRouter,
+  handleAdminProxyStatsRequest,
+} from './src/routes/proxyRoutes.ts';
 
 interface PlacementPreviewItem {
   id: string;
@@ -1644,6 +1648,12 @@ export function createApp() {
       handleRouteError(res, error, 'Failed to disconnect Adsterra API Key.');
     }
   });
+
+  // ===========================================================================
+  // RESIDENTIAL PROXY GEO-TESTING & CONNECTIVITY VERIFICATION
+  // ===========================================================================
+  app.use('/api/proxy', createProxyRouter());
+  app.get('/api/admin/proxy/stats', requireAuth, requireAdmin, handleAdminProxyStatsRequest);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found.' });
