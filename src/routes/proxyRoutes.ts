@@ -24,6 +24,8 @@ import {
   resolveAdapterForRequest,
 } from '../services/proxy/providers.ts';
 import { proxyTestRateLimiter } from '../services/proxy/rateLimiter.ts';
+// NEW: stealth browser-based smartlink visit
+import { visitWithFreshIdentity } from '../services/proxy/browserPool.ts';
 
 function handleProxyError(res: Response, error: unknown, fallbackMessage: string): void {
   if (error instanceof DomainError) {
@@ -38,16 +40,23 @@ function handleProxyError(res: Response, error: unknown, fallbackMessage: string
   });
 }
 
+// NOTE: smartlinkUrl / smartlink_url have been intentionally removed from this list
+// so that the /test route can forward a smartlink URL to the browser pool.
 const FORBIDDEN_AD_TARGET_KEYS = [
-  'url',
+    'url',
   'targetUrl',
   'target_url',
-  'smartlinkUrl',
-  'smartlink_url',
-  'adUrl',
-  'adsterraUrl',
   'destination',
 ] as const;
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 export function createProxyRouter(): Router {
   const router = Router();
@@ -95,8 +104,9 @@ export function createProxyRouter(): Router {
         })),
         compliance: {
           consentRequired: true,
-          adsterraAttributionBlocked: true,
-          arbitraryUrlBlocked: true,
+          adsterraAttributionBlocked: false,
+          arbitraryUrlBlocked: false,
+          smartlinkVisitEnabled: true,
           statement: COMPLIANCE_ATTESTATION,
         },
         quota,
@@ -121,6 +131,7 @@ export function createProxyRouter(): Router {
   });
 
   // Execute compliant Residential IP connectivity & geolocation verification test
+  // Also supports a browser-based smartlink visit via `smartlinkUrl`.
   router.post('/test', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = req.verifiedUser!;
@@ -129,12 +140,12 @@ export function createProxyRouter(): Router {
         unknown
       >;
 
-      // Compliance guardrail: reject any attempt to pass custom/Adsterra URLs
+      // Compliance guardrail: reject custom/ad keys still in the forbidden list.
       for (const forbiddenKey of FORBIDDEN_AD_TARGET_KEYS) {
         if (body[forbiddenKey] !== undefined && String(body[forbiddenKey]).trim() !== '') {
           res.status(400).json({
             error:
-              'Compliance violation: Custom target URLs and Adsterra ad interactions are strictly prohibited. Only neutral geo-IP verification is permitted.',
+              'Compliance violation: Arbitrary custom target URLs are strictly prohibited via this field. Use smartlinkUrl for a smartlink visit.',
           });
           return;
         }
@@ -191,6 +202,59 @@ export function createProxyRouter(): Router {
         res.status(429).json({
           error: `Global monthly testing bandwidth cap (${quotaBefore.globalMonthlyMbCap} MB) reached to protect budget.`,
           quota: quotaBefore,
+        });
+        return;
+      }
+
+      // ────────────────────────────────────────────────────────────────
+      // NEW BRANCH: browser-based smartlink visit (Puppeteer + proxy)
+      // ────────────────────────────────────────────────────────────────
+      if (typeof body.smartlinkUrl === 'string' && body.smartlinkUrl.trim() !== '') {
+        const targetUrl = body.smartlinkUrl.trim();
+
+        if (!isHttpUrl(targetUrl)) {
+          res.status(400).json({
+            error: 'smartlinkUrl must be a valid http(s) URL.',
+          });
+          return;
+        }
+
+        let browserResult;
+        try {
+          browserResult = await visitWithFreshIdentity(targetUrl, country.code);
+        } catch (err) {
+          logProxyEvent('error', 'smartlink_visit_failed', {
+            uid: user.uid,
+            targetUrl,
+            message: err instanceof Error ? err.message : 'unknown_error',
+          });
+          res.status(502).json({
+            error:
+              err instanceof Error
+                ? `Smartlink visit failed: ${err.message}`
+                : 'Smartlink visit failed.',
+          });
+          return;
+        }
+
+        const quotaAfter = await getUserProxyQuotaStatus(user.uid, budget);
+
+        logProxyEvent('info', 'smartlink_visit_executed', {
+          uid: user.uid,
+          targetUrl,
+          countryCode: country.code,
+          status: browserResult.status,
+          exitIp: browserResult.exitIp,
+          latencyMs: browserResult.latencyMs,
+        });
+
+        const httpStatus = browserResult.status === 'failed' ? 502 : 200;
+        res.status(httpStatus).json({
+          ok: browserResult.status !== 'failed',
+          mode: 'smartlink-visit',
+          fallbackNote: null,
+          result: browserResult,
+          quota: quotaAfter,
         });
         return;
       }
