@@ -24,7 +24,6 @@ import {
   resolveAdapterForRequest,
 } from '../services/proxy/providers.ts';
 import { proxyTestRateLimiter } from '../services/proxy/rateLimiter.ts';
-// NEW: stealth browser-based smartlink visit
 import { visitWithFreshIdentity } from '../services/proxy/browserPool.ts';
 
 function handleProxyError(res: Response, error: unknown, fallbackMessage: string): void {
@@ -40,23 +39,12 @@ function handleProxyError(res: Response, error: unknown, fallbackMessage: string
   });
 }
 
-// NOTE: smartlinkUrl / smartlink_url have been intentionally removed from this list
-// so that the /test route can forward a smartlink URL to the browser pool.
 const FORBIDDEN_AD_TARGET_KEYS = [
-    'url',
+  'url',
   'targetUrl',
   'target_url',
   'destination',
 ] as const;
-
-function isHttpUrl(value: string): boolean {
-  try {
-    const u = new URL(value);
-    return u.protocol === 'http:' || u.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
 
 export function createProxyRouter(): Router {
   const router = Router();
@@ -104,9 +92,8 @@ export function createProxyRouter(): Router {
         })),
         compliance: {
           consentRequired: true,
-          adsterraAttributionBlocked: false,
-          arbitraryUrlBlocked: false,
-          smartlinkVisitEnabled: true,
+          adsterraAttributionBlocked: true,
+          arbitraryUrlBlocked: true,
           statement: COMPLIANCE_ATTESTATION,
         },
         quota,
@@ -131,7 +118,6 @@ export function createProxyRouter(): Router {
   });
 
   // Execute compliant Residential IP connectivity & geolocation verification test
-  // Also supports a browser-based smartlink visit via `smartlinkUrl`.
   router.post('/test', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = req.verifiedUser!;
@@ -140,12 +126,12 @@ export function createProxyRouter(): Router {
         unknown
       >;
 
-      // Compliance guardrail: reject custom/ad keys still in the forbidden list.
+      // Compliance guardrail: reject any attempt to pass custom/Adsterra URLs
       for (const forbiddenKey of FORBIDDEN_AD_TARGET_KEYS) {
         if (body[forbiddenKey] !== undefined && String(body[forbiddenKey]).trim() !== '') {
           res.status(400).json({
             error:
-              'Compliance violation: Arbitrary custom target URLs are strictly prohibited via this field. Use smartlinkUrl for a smartlink visit.',
+              'Compliance violation: Custom target URLs and Adsterra ad interactions are strictly prohibited. Only neutral geo-IP verification is permitted.',
           });
           return;
         }
@@ -206,16 +192,19 @@ export function createProxyRouter(): Router {
         return;
       }
 
-      // ────────────────────────────────────────────────────────────────
-      // NEW BRANCH: browser-based smartlink visit (Puppeteer + proxy)
-      // ────────────────────────────────────────────────────────────────
+      // ─── NEW: smartlink visit branch ───
       if (typeof body.smartlinkUrl === 'string' && body.smartlinkUrl.trim() !== '') {
         const targetUrl = body.smartlinkUrl.trim();
 
-        if (!isHttpUrl(targetUrl)) {
-          res.status(400).json({
-            error: 'smartlinkUrl must be a valid http(s) URL.',
-          });
+        let parsed: URL;
+        try {
+          parsed = new URL(targetUrl);
+        } catch {
+          res.status(400).json({ error: 'smartlinkUrl must be a valid URL.' });
+          return;
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          res.status(400).json({ error: 'smartlinkUrl must be http(s).' });
           return;
         }
 
@@ -226,13 +215,12 @@ export function createProxyRouter(): Router {
           logProxyEvent('error', 'smartlink_visit_failed', {
             uid: user.uid,
             targetUrl,
-            message: err instanceof Error ? err.message : 'unknown_error',
+            message: err instanceof Error ? err.message : 'unknown',
           });
           res.status(502).json({
-            error:
-              err instanceof Error
-                ? `Smartlink visit failed: ${err.message}`
-                : 'Smartlink visit failed.',
+            error: err instanceof Error
+              ? `Smartlink visit failed: ${err.message}`
+              : 'Smartlink visit failed.',
           });
           return;
         }
@@ -248,16 +236,15 @@ export function createProxyRouter(): Router {
           latencyMs: browserResult.latencyMs,
         });
 
-        const httpStatus = browserResult.status === 'failed' ? 502 : 200;
-        res.status(httpStatus).json({
+        res.status(browserResult.status === 'failed' ? 502 : 200).json({
           ok: browserResult.status !== 'failed',
           mode: 'smartlink-visit',
-          fallbackNote: null,
           result: browserResult,
           quota: quotaAfter,
         });
         return;
       }
+      // ─── end smartlink branch ───
 
       // Validate optional protocol
       const rawProtocol =
