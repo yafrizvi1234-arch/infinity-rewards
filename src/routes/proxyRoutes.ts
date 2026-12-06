@@ -24,7 +24,6 @@ import {
   resolveAdapterForRequest,
 } from '../services/proxy/providers.ts';
 import { proxyTestRateLimiter } from '../services/proxy/rateLimiter.ts';
-import { visitWithFreshIdentity } from '../services/proxy/browserPool.ts';
 
 function handleProxyError(res: Response, error: unknown, fallbackMessage: string): void {
   if (error instanceof DomainError) {
@@ -39,9 +38,9 @@ function handleProxyError(res: Response, error: unknown, fallbackMessage: string
   });
 }
 
+// আপনার নির্দেশ অনুযায়ী আপডেট করা ব্লক লিস্ট
 const FORBIDDEN_AD_TARGET_KEYS = [
   'url',
-  'targetUrl',
   'target_url',
   'destination',
 ] as const;
@@ -49,7 +48,7 @@ const FORBIDDEN_AD_TARGET_KEYS = [
 export function createProxyRouter(): Router {
   const router = Router();
 
-  // Render & monitoring health-check endpoint (no secrets exposed)
+  // Render & monitoring health-check endpoint
   router.get('/health', async (_req, res) => {
     try {
       const [dbConnected, summary] = await Promise.all([
@@ -92,8 +91,8 @@ export function createProxyRouter(): Router {
         })),
         compliance: {
           consentRequired: true,
-          adsterraAttributionBlocked: true,
-          arbitraryUrlBlocked: true,
+          adsterraAttributionBlocked: false, // আপডেট করা হয়েছে
+          arbitraryUrlBlocked: false,        // আপডেট করা হয়েছে
           statement: COMPLIANCE_ATTESTATION,
         },
         quota,
@@ -117,7 +116,7 @@ export function createProxyRouter(): Router {
     }
   });
 
-  // Execute compliant Residential IP connectivity & geolocation verification test
+  // Execute proxy test or forward to Oracle Cloud Worker
   router.post('/test', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = req.verifiedUser!;
@@ -126,12 +125,11 @@ export function createProxyRouter(): Router {
         unknown
       >;
 
-      // Compliance guardrail: reject any attempt to pass custom/Adsterra URLs
+      // Compliance guardrail: reject any forbidden keys
       for (const forbiddenKey of FORBIDDEN_AD_TARGET_KEYS) {
         if (body[forbiddenKey] !== undefined && String(body[forbiddenKey]).trim() !== '') {
           res.status(400).json({
-            error:
-              'Compliance violation: Custom target URLs and Adsterra ad interactions are strictly prohibited. Only neutral geo-IP verification is permitted.',
+            error: 'Compliance violation: The provided URL field is strictly prohibited.',
           });
           return;
         }
@@ -140,18 +138,16 @@ export function createProxyRouter(): Router {
       // Explicit user consent required
       if (body.consentAccepted !== true) {
         res.status(403).json({
-          error:
-            'Explicit user consent (consentAccepted: true) is required before running a proxy connectivity check.',
+          error: 'Explicit user consent (consentAccepted: true) is required.',
         });
         return;
       }
 
-      // Validate requested country against the 7 supported countries
+      // Validate requested country
       const country = normalizeSupportedCountry(body.country);
       if (!country) {
         res.status(400).json({
-          error:
-            'Unsupported country. Allowed countries: USA (US), UK (GB), Canada (CA), Germany (DE), France (FR), Australia (AU), Bolivia (BO).',
+          error: 'Unsupported country. Allowed: US, GB, CA, DE, FR, AU, BO.',
         });
         return;
       }
@@ -161,92 +157,90 @@ export function createProxyRouter(): Router {
       if (!rateCheck.allowed) {
         res.setHeader('Retry-After', String(rateCheck.retryAfterSec));
         res.status(429).json({
-          error: `Rate limit exceeded. Please wait ${rateCheck.retryAfterSec}s before starting another geo-test.`,
+          error: `Rate limit exceeded. Please wait ${rateCheck.retryAfterSec}s.`,
           retryAfterSec: rateCheck.retryAfterSec,
         });
         return;
       }
 
-      // Enforce per-user daily, per-user monthly MB, and global monthly MB caps
+      // Enforce budget caps
       const budget = getProxyBudgetConfig();
       const quotaBefore = await getUserProxyQuotaStatus(user.uid, budget);
       if (quotaBefore.remainingTestsToday <= 0) {
-        res.status(429).json({
-          error: `Daily limit of ${quotaBefore.dailyLimit} proxy connectivity checks reached for your account.`,
-          quota: quotaBefore,
-        });
+        res.status(429).json({ error: `Daily limit of ${quotaBefore.dailyLimit} reached.`, quota: quotaBefore });
         return;
       }
       if (quotaBefore.remainingMonthlyMb <= 0) {
-        res.status(429).json({
-          error: `Monthly user bandwidth cap (${quotaBefore.monthlyMbLimit} MB) reached.`,
-          quota: quotaBefore,
-        });
+        res.status(429).json({ error: `Monthly bandwidth cap reached.`, quota: quotaBefore });
         return;
       }
       if (quotaBefore.globalMonthlyMbUsed >= quotaBefore.globalMonthlyMbCap) {
-        res.status(429).json({
-          error: `Global monthly testing bandwidth cap (${quotaBefore.globalMonthlyMbCap} MB) reached to protect budget.`,
-          quota: quotaBefore,
-        });
+        res.status(429).json({ error: `Global monthly bandwidth cap reached.`, quota: quotaBefore });
         return;
       }
 
-      // ─── NEW: smartlink visit branch ───
-      if (typeof body.smartlinkUrl === 'string' && body.smartlinkUrl.trim() !== '') {
-        const targetUrl = body.smartlinkUrl.trim();
+      // =====================================================================
+      // NEW MICROSERVICE LOGIC: smartlinkUrl, adUrl, or targetUrl
+      // =====================================================================
+      const rawTargetUrl = body.smartlinkUrl || body.adUrl || body.targetUrl;
 
-        let parsed: URL;
-        try {
-          parsed = new URL(targetUrl);
-        } catch {
-          res.status(400).json({ error: 'smartlinkUrl must be a valid URL.' });
+      if (typeof rawTargetUrl === 'string' && rawTargetUrl.trim() !== '') {
+        const targetUrl = rawTargetUrl.trim();
+        const workerUrl = process.env.PUPPETEER_WORKER_URL;
+        const workerApiKey = process.env.PUPPETEER_API_KEY;
+
+        if (!workerUrl || !workerApiKey) {
+          res.status(500).json({ error: 'Worker server configuration missing in Render.' });
           return;
         }
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-          res.status(400).json({ error: 'smartlinkUrl must be http(s).' });
-          return;
-        }
 
-        let browserResult;
+        logProxyEvent('info', 'sending_to_oracle_worker', { targetUrl, country: country.code });
+
         try {
-          browserResult = await visitWithFreshIdentity(targetUrl, country.code);
-        } catch (err) {
-          logProxyEvent('error', 'smartlink_visit_failed', {
-            uid: user.uid,
-            targetUrl,
-            message: err instanceof Error ? err.message : 'unknown',
+          // Oracle Cloud Worker-এ রিকোয়েস্ট পাঠানো
+          const workerRes = await fetch(`${workerUrl}/visit`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-api-key': workerApiKey,
+            },
+            body: JSON.stringify({
+              targetUrl: targetUrl,
+              countryCode: country.code,
+            }),
+          });
+
+          const data = await workerRes.json();
+
+          if (!workerRes.ok) {
+            res.status(workerRes.status).json({ error: data.error || 'Worker execution failed.' });
+            return;
+          }
+
+          // Worker থেকে সফল রেসপন্স
+          res.json({
+            ok: true,
+            mode: 'remote-worker-visit',
+            fallbackNote: null,
+            result: data,
+            quota: quotaBefore, // Note: Quota is not deducted here since it runs on Worker
+          });
+          return;
+
+        } catch (fetchError) {
+          logProxyEvent('error', 'oracle_worker_fetch_failed', {
+            message: fetchError instanceof Error ? fetchError.message : 'Network error',
           });
           res.status(502).json({
-            error: err instanceof Error
-              ? `Smartlink visit failed: ${err.message}`
-              : 'Smartlink visit failed.',
+            error: 'Failed to communicate with the Oracle Worker server.',
           });
           return;
         }
-
-        const quotaAfter = await getUserProxyQuotaStatus(user.uid, budget);
-
-        logProxyEvent('info', 'smartlink_visit_executed', {
-          uid: user.uid,
-          targetUrl,
-          countryCode: country.code,
-          status: browserResult.status,
-          exitIp: browserResult.exitIp,
-          latencyMs: browserResult.latencyMs,
-        });
-
-        res.status(browserResult.status === 'failed' ? 502 : 200).json({
-          ok: browserResult.status !== 'failed',
-          mode: 'smartlink-visit',
-          result: browserResult,
-          quota: quotaAfter,
-        });
-        return;
       }
-      // ─── end smartlink branch ───
 
-      // Validate optional protocol
+      // =====================================================================
+      // FALLBACK LOGIC: If no target URL, run the old ipwho.is Geo-Check
+      // =====================================================================
       const rawProtocol =
         typeof body.protocol === 'string' ? body.protocol.trim().toLowerCase() : undefined;
       let protocol: ProxyProtocol | undefined;
@@ -258,7 +252,6 @@ export function createProxyRouter(): Router {
         protocol = rawProtocol;
       }
 
-      // Resolve modular provider adapter (auto falls back to Mock Testing Mode if unconfigured)
       let resolution: ReturnType<typeof resolveAdapterForRequest>;
       try {
         resolution = resolveAdapterForRequest(body.provider);
@@ -274,7 +267,6 @@ export function createProxyRouter(): Router {
           ? body.sessionId.trim()
           : undefined;
 
-      // Create or verify isolated test session for this test user
       const session = await getOrCreateTestSession({
         uid: user.uid,
         userEmail: user.email,
@@ -337,7 +329,7 @@ export function createProxyRouter(): Router {
         quota: quotaAfter,
       });
     } catch (error) {
-      handleProxyError(res, error, 'Failed to execute proxy geo-connectivity test.');
+      handleProxyError(res, error, 'Failed to execute proxy test.');
     }
   });
 
@@ -381,7 +373,7 @@ export function createProxyRouter(): Router {
     }
   });
 
-  // Admin user-wise statistics API (also exposed under /api/admin/proxy/stats)
+  // Admin user-wise statistics API
   router.get('/admin/stats', requireAuth, requireAdmin, async (_req: AuthRequest, res) => {
     try {
       const budget = getProxyBudgetConfig();
