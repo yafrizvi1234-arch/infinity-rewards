@@ -38,7 +38,7 @@ function handleProxyError(res: Response, error: unknown, fallbackMessage: string
   });
 }
 
-// আপনার নির্দেশ অনুযায়ী আপডেট করা ব্লক লিস্ট
+// আপনার নির্দেশ অনুযায়ী আপডেট করা ব্লক লিস্ট (অ্যাড ও স্মার্টলিংক বাদ দেওয়া হয়েছে)
 const FORBIDDEN_AD_TARGET_KEYS = [
   'url',
   'target_url',
@@ -91,8 +91,8 @@ export function createProxyRouter(): Router {
         })),
         compliance: {
           consentRequired: true,
-          adsterraAttributionBlocked: false, // আপডেট করা হয়েছে
-          arbitraryUrlBlocked: false,        // আপডেট করা হয়েছে
+          adsterraAttributionBlocked: false, 
+          arbitraryUrlBlocked: false,        
           statement: COMPLIANCE_ATTESTATION,
         },
         quota,
@@ -116,7 +116,7 @@ export function createProxyRouter(): Router {
     }
   });
 
-  // Execute proxy test or forward to Oracle Cloud Worker
+  // Execute compliant Residential IP connectivity OR forward to Python Worker
   router.post('/test', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = req.verifiedUser!;
@@ -125,7 +125,7 @@ export function createProxyRouter(): Router {
         unknown
       >;
 
-      // Compliance guardrail: reject any forbidden keys
+      // ১. ব্লকড কী-গুলো চেক করা
       for (const forbiddenKey of FORBIDDEN_AD_TARGET_KEYS) {
         if (body[forbiddenKey] !== undefined && String(body[forbiddenKey]).trim() !== '') {
           res.status(400).json({
@@ -135,7 +135,7 @@ export function createProxyRouter(): Router {
         }
       }
 
-      // Explicit user consent required
+      // ২. ইউজারের সম্মতি চেক
       if (body.consentAccepted !== true) {
         res.status(403).json({
           error: 'Explicit user consent (consentAccepted: true) is required.',
@@ -143,7 +143,7 @@ export function createProxyRouter(): Router {
         return;
       }
 
-      // Validate requested country
+      // ৩. দেশ চেক
       const country = normalizeSupportedCountry(body.country);
       if (!country) {
         res.status(400).json({
@@ -152,7 +152,7 @@ export function createProxyRouter(): Router {
         return;
       }
 
-      // Per-user sliding window rate limiter
+      // ৪. রেট লিমিট চেক
       const rateCheck = proxyTestRateLimiter.check(user.uid);
       if (!rateCheck.allowed) {
         res.setHeader('Retry-After', String(rateCheck.retryAfterSec));
@@ -163,7 +163,7 @@ export function createProxyRouter(): Router {
         return;
       }
 
-      // Enforce budget caps
+      // ৫. কোটা চেক
       const budget = getProxyBudgetConfig();
       const quotaBefore = await getUserProxyQuotaStatus(user.uid, budget);
       if (quotaBefore.remainingTestsToday <= 0) {
@@ -180,24 +180,24 @@ export function createProxyRouter(): Router {
       }
 
       // =====================================================================
-      // NEW MICROSERVICE LOGIC: smartlinkUrl, adUrl, or targetUrl
+      // ৬. পাইথন ওয়ার্কারে রিকোয়েস্ট পাঠানোর লজিক (smartlinkUrl, adUrl, targetUrl)
       // =====================================================================
       const rawTargetUrl = body.smartlinkUrl || body.adUrl || body.targetUrl;
 
       if (typeof rawTargetUrl === 'string' && rawTargetUrl.trim() !== '') {
         const targetUrl = rawTargetUrl.trim();
-        const workerUrl = process.env.PUPPETEER_WORKER_URL;
-        const workerApiKey = process.env.PUPPETEER_API_KEY;
+        const workerUrl = process.env.PYTHON_WORKER_URL; 
+        const workerApiKey = process.env.WORKER_API_KEY;
 
         if (!workerUrl || !workerApiKey) {
-          res.status(500).json({ error: 'Worker server configuration missing in Render.' });
+          res.status(500).json({ error: 'Python Worker configuration missing in Render.' });
           return;
         }
 
-        logProxyEvent('info', 'sending_to_oracle_worker', { targetUrl, country: country.code });
+        logProxyEvent('info', 'sending_to_python_worker', { targetUrl, country: country.code });
 
         try {
-          // Oracle Cloud Worker-এ রিকোয়েস্ট পাঠানো
+          // Python Worker-এ POST রিকোয়েস্ট
           const workerRes = await fetch(`${workerUrl}/visit`, {
             method: 'POST',
             headers: {
@@ -213,33 +213,33 @@ export function createProxyRouter(): Router {
           const data = await workerRes.json();
 
           if (!workerRes.ok) {
-            res.status(workerRes.status).json({ error: data.error || 'Worker execution failed.' });
+            res.status(workerRes.status).json({ error: data.detail || data.error || 'Worker execution failed.' });
             return;
           }
 
-          // Worker থেকে সফল রেসপন্স
+          // সফল রেসপন্স
           res.json({
             ok: true,
-            mode: 'remote-worker-visit',
+            mode: 'python-worker-visit',
             fallbackNote: null,
             result: data,
-            quota: quotaBefore, // Note: Quota is not deducted here since it runs on Worker
+            quota: quotaBefore, 
           });
           return;
 
         } catch (fetchError) {
-          logProxyEvent('error', 'oracle_worker_fetch_failed', {
+          logProxyEvent('error', 'python_worker_fetch_failed', {
             message: fetchError instanceof Error ? fetchError.message : 'Network error',
           });
           res.status(502).json({
-            error: 'Failed to communicate with the Oracle Worker server.',
+            error: 'Failed to communicate with the Python Worker server.',
           });
           return;
         }
       }
 
       // =====================================================================
-      // FALLBACK LOGIC: If no target URL, run the old ipwho.is Geo-Check
+      // ৭. ফলব্যাক: যদি কোনো targetUrl না থাকে, আগের মতো ipwho.is চেক করবে
       // =====================================================================
       const rawProtocol =
         typeof body.protocol === 'string' ? body.protocol.trim().toLowerCase() : undefined;
