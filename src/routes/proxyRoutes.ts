@@ -38,7 +38,7 @@ function handleProxyError(res: Response, error: unknown, fallbackMessage: string
   });
 }
 
-// আপনার নির্দেশ অনুযায়ী আপডেট করা ব্লক লিস্ট (অ্যাড ও স্মার্টলিংক বাদ দেওয়া হয়েছে)
+// আপনার নির্দেশ অনুযায়ী আপডেট করা ব্লক লিস্ট
 const FORBIDDEN_AD_TARGET_KEYS = [
   'url',
   'target_url',
@@ -147,7 +147,7 @@ export function createProxyRouter(): Router {
       const country = normalizeSupportedCountry(body.country);
       if (!country) {
         res.status(400).json({
-          error: 'Unsupported country. Allowed: US, GB, CA, DE, FR, AU, BO.',
+          error: 'Unsupported country. Allowed: US, AE, GB, CA, AU, DE, NL, SE, NZ, BE, AT, IE, BG, BR, CL, DJ, HK, JP, SG, MM.',
         });
         return;
       }
