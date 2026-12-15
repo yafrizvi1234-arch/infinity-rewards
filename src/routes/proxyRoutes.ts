@@ -38,17 +38,41 @@ function handleProxyError(res: Response, error: unknown, fallbackMessage: string
   });
 }
 
-// আপনার নির্দেশ অনুযায়ী আপডেট করা ব্লক লিস্ট
-const FORBIDDEN_AD_TARGET_KEYS = [
-  'url',
-  'target_url',
-  'destination',
-] as const;
+// এখন শুধু 'destination' ব্লকড। url / targetUrl / target_url সবই মুক্ত।
+const FORBIDDEN_AD_TARGET_KEYS = ['destination'] as const;
+
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function getRawTargetUrl(body: Record<string, unknown>): string | null {
+  const candidates = [
+    body.smartlinkUrl,
+    body.smartlink_url,
+    body.adUrl,
+    body.ad_url,
+    body.adsterraUrl,
+    body.adsterra_url,
+    body.targetUrl,
+    body.target_url,
+  ];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim() !== '') {
+      return candidate.trim();
+    }
+  }
+  return null;
+}
 
 export function createProxyRouter(): Router {
   const router = Router();
 
-  // Render & monitoring health-check endpoint
   router.get('/health', async (_req, res) => {
     try {
       const [dbConnected, summary] = await Promise.all([
@@ -65,6 +89,9 @@ export function createProxyRouter(): Router {
         liveConfiguredCount: summary.liveConfiguredCount,
         mockFallbackReady: summary.mockFallbackReady,
         supportedCountriesCount: SUPPORTED_PROXY_COUNTRIES.length,
+        pythonWorkerConfigured: Boolean(
+          process.env.PYTHON_WORKER_URL && process.env.WORKER_API_KEY
+        ),
         timestamp: new Date().toISOString(),
       });
     } catch (error) {
@@ -72,7 +99,6 @@ export function createProxyRouter(): Router {
     }
   });
 
-  // Current system mode, supported countries, and authenticated user's quota
   router.get('/status', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = req.verifiedUser!;
@@ -91,8 +117,8 @@ export function createProxyRouter(): Router {
         })),
         compliance: {
           consentRequired: true,
-          adsterraAttributionBlocked: false, 
-          arbitraryUrlBlocked: false,        
+          adsterraAttributionBlocked: false,
+          arbitraryUrlBlocked: false,
           statement: COMPLIANCE_ATTESTATION,
         },
         quota,
@@ -102,7 +128,6 @@ export function createProxyRouter(): Router {
     }
   });
 
-  // Modular provider adapter readiness (zero credentials returned)
   router.get('/providers', requireAuth, async (_req: AuthRequest, res) => {
     try {
       const budget = getProxyBudgetConfig();
@@ -116,7 +141,60 @@ export function createProxyRouter(): Router {
     }
   });
 
-  // Execute compliant Residential IP connectivity OR forward to Python Worker
+  // ব্রাউজার থেকে সরাসরি প্রক্সি টেস্ট করার রুট
+  router.get('/check-proxy', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const countryParam = typeof req.query.country === 'string' ? req.query.country : 'US';
+      const country = normalizeSupportedCountry(countryParam);
+      if (!country) {
+        res.status(400).json({
+          error: `Invalid country. Allowed: ${SUPPORTED_PROXY_COUNTRIES.map((c) => c.code).join(', ')}`,
+        });
+        return;
+      }
+
+      const workerUrl = process.env.PYTHON_WORKER_URL?.replace(/\/$/, '');
+      const workerApiKey = process.env.WORKER_API_KEY;
+
+      if (!workerUrl || !workerApiKey) {
+        res.status(500).json({
+          error: 'Python Worker config missing (PYTHON_WORKER_URL / WORKER_API_KEY).',
+        });
+        return;
+      }
+
+      const workerRes = await fetch(`${workerUrl}/visit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': workerApiKey,
+        },
+        body: JSON.stringify({
+          targetUrl: 'https://ipwho.is/',
+          countryCode: country.code,
+        }),
+      });
+
+      const workerData = await workerRes.json().catch(() => null);
+
+      if (!workerRes.ok) {
+        res.status(workerRes.status).json({
+          error: 'Python worker returned an error.',
+          workerResponse: workerData,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        countryRequested: country.code,
+        workerResponse: workerData,
+      });
+    } catch (error) {
+      handleProxyError(res, error, 'Failed to check proxy via Python Worker.');
+    }
+  });
+
   router.post('/test', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = req.verifiedUser!;
@@ -125,17 +203,17 @@ export function createProxyRouter(): Router {
         unknown
       >;
 
-      // ১. ব্লকড কী-গুলো চেক করা
+      // ১. শুধু destination ব্লকড চেক
       for (const forbiddenKey of FORBIDDEN_AD_TARGET_KEYS) {
         if (body[forbiddenKey] !== undefined && String(body[forbiddenKey]).trim() !== '') {
           res.status(400).json({
-            error: 'Compliance violation: The provided URL field is strictly prohibited.',
+            error: `Compliance violation: "${forbiddenKey}" field is prohibited.`,
           });
           return;
         }
       }
 
-      // ২. ইউজারের সম্মতি চেক
+      // ২. সম্মতি চেক
       if (body.consentAccepted !== true) {
         res.status(403).json({
           error: 'Explicit user consent (consentAccepted: true) is required.',
@@ -146,13 +224,14 @@ export function createProxyRouter(): Router {
       // ৩. দেশ চেক
       const country = normalizeSupportedCountry(body.country);
       if (!country) {
+        const allowedCodes = SUPPORTED_PROXY_COUNTRIES.map((c) => c.code).join(', ');
         res.status(400).json({
-          error: 'Unsupported country. Allowed: US, AE, GB, CA, AU, DE, NL, SE, NZ, BE, AT, IE, BG, BR, CL, DJ, HK, JP, SG, MM.',
+          error: `Unsupported country. Allowed: ${allowedCodes}.`,
         });
         return;
       }
 
-      // ৪. রেট লিমিট চেক
+      // ৪. রেট লিমিট
       const rateCheck = proxyTestRateLimiter.check(user.uid);
       if (!rateCheck.allowed) {
         res.setHeader('Retry-After', String(rateCheck.retryAfterSec));
@@ -167,37 +246,53 @@ export function createProxyRouter(): Router {
       const budget = getProxyBudgetConfig();
       const quotaBefore = await getUserProxyQuotaStatus(user.uid, budget);
       if (quotaBefore.remainingTestsToday <= 0) {
-        res.status(429).json({ error: `Daily limit of ${quotaBefore.dailyLimit} reached.`, quota: quotaBefore });
+        res.status(429).json({
+          error: `Daily limit of ${quotaBefore.dailyLimit} reached.`,
+          quota: quotaBefore,
+        });
         return;
       }
       if (quotaBefore.remainingMonthlyMb <= 0) {
-        res.status(429).json({ error: `Monthly bandwidth cap reached.`, quota: quotaBefore });
+        res.status(429).json({
+          error: 'Monthly bandwidth cap reached.',
+          quota: quotaBefore,
+        });
         return;
       }
       if (quotaBefore.globalMonthlyMbUsed >= quotaBefore.globalMonthlyMbCap) {
-        res.status(429).json({ error: `Global monthly bandwidth cap reached.`, quota: quotaBefore });
+        res.status(429).json({
+          error: 'Global monthly bandwidth cap reached.',
+          quota: quotaBefore,
+        });
         return;
       }
 
-      // =====================================================================
-      // ৬. পাইথন ওয়ার্কারে রিকোয়েস্ট পাঠানোর লজিক (smartlinkUrl, adUrl, targetUrl)
-      // =====================================================================
-      const rawTargetUrl = body.smartlinkUrl || body.adUrl || body.targetUrl;
+      // ৬. Python Worker-এ ফরওয়ার্ড
+      const rawTargetUrl = getRawTargetUrl(body);
 
-      if (typeof rawTargetUrl === 'string' && rawTargetUrl.trim() !== '') {
-        const targetUrl = rawTargetUrl.trim();
-        const workerUrl = process.env.PYTHON_WORKER_URL; 
-        const workerApiKey = process.env.WORKER_API_KEY;
-
-        if (!workerUrl || !workerApiKey) {
-          res.status(500).json({ error: 'Python Worker configuration missing in Render.' });
+      if (rawTargetUrl) {
+        if (!isValidHttpUrl(rawTargetUrl)) {
+          res.status(400).json({ error: 'Target URL must be a valid http(s) URL.' });
           return;
         }
 
-        logProxyEvent('info', 'sending_to_python_worker', { targetUrl, country: country.code });
+        const workerUrl = process.env.PYTHON_WORKER_URL?.replace(/\/$/, '');
+        const workerApiKey = process.env.WORKER_API_KEY;
+
+        if (!workerUrl || !workerApiKey) {
+          res.status(500).json({
+            error: 'Python Worker configuration missing in Render (PYTHON_WORKER_URL / WORKER_API_KEY).',
+          });
+          return;
+        }
+
+        logProxyEvent('info', 'sending_to_python_worker', {
+          uid: user.uid,
+          targetUrl: rawTargetUrl,
+          country: country.code,
+        });
 
         try {
-          // Python Worker-এ POST রিকোয়েস্ট
           const workerRes = await fetch(`${workerUrl}/visit`, {
             method: 'POST',
             headers: {
@@ -205,30 +300,38 @@ export function createProxyRouter(): Router {
               'x-api-key': workerApiKey,
             },
             body: JSON.stringify({
-              targetUrl: targetUrl,
+              targetUrl: rawTargetUrl,
               countryCode: country.code,
             }),
           });
 
-          const data = await workerRes.json();
+          const workerData = (await workerRes.json().catch(() => null)) as Record<
+            string,
+            unknown
+          > | null;
 
           if (!workerRes.ok) {
-            res.status(workerRes.status).json({ error: data.detail || data.error || 'Worker execution failed.' });
+            res.status(workerRes.status).json({
+              error:
+                (workerData?.detail as string | undefined) ||
+                (workerData?.error as string | undefined) ||
+                'Python Worker execution failed.',
+              workerResponse: workerData,
+            });
             return;
           }
 
-          // সফল রেসপন্স
           res.json({
-            ok: true,
+            ok: workerData?.status !== 'failed',
             mode: 'python-worker-visit',
             fallbackNote: null,
-            result: data,
-            quota: quotaBefore, 
+            result: workerData,
+            quota: quotaBefore,
           });
           return;
-
         } catch (fetchError) {
           logProxyEvent('error', 'python_worker_fetch_failed', {
+            uid: user.uid,
             message: fetchError instanceof Error ? fetchError.message : 'Network error',
           });
           res.status(502).json({
@@ -238,9 +341,7 @@ export function createProxyRouter(): Router {
         }
       }
 
-      // =====================================================================
-      // ৭. ফলব্যাক: যদি কোনো targetUrl না থাকে, আগের মতো ipwho.is চেক করবে
-      // =====================================================================
+      // ৭. ফলব্যাক: targetUrl না থাকলে পুরোনো ipwho.is জিও-চেক
       const rawProtocol =
         typeof body.protocol === 'string' ? body.protocol.trim().toLowerCase() : undefined;
       let protocol: ProxyProtocol | undefined;
@@ -333,7 +434,6 @@ export function createProxyRouter(): Router {
     }
   });
 
-  // List authenticated test user's sessions and connectivity logs
   router.get('/sessions', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = req.verifiedUser!;
@@ -361,7 +461,6 @@ export function createProxyRouter(): Router {
     }
   });
 
-  // Authenticated user's bandwidth usage, latency metrics, and remaining budget quota
   router.get('/usage', requireAuth, async (req: AuthRequest, res) => {
     try {
       const user = req.verifiedUser!;
@@ -373,7 +472,6 @@ export function createProxyRouter(): Router {
     }
   });
 
-  // Admin user-wise statistics API
   router.get('/admin/stats', requireAuth, requireAdmin, async (_req: AuthRequest, res) => {
     try {
       const budget = getProxyBudgetConfig();
