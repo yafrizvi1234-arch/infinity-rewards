@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { sql } from 'drizzle-orm';
 import * as repo from './src/db/repository.ts';
+import { db } from './src/db/index.ts';
 import {
   ADMIN_EMAIL,
   type AuthRequest,
@@ -764,7 +766,7 @@ function normalizeAndValidateTxId(raw: unknown): string {
   return normalized;
 }
 
-// নতুন হেল্পার: Python Worker + Rainproxy দিয়ে প্রক্সি ভিজিট করানো
+// নতুন হেল্পার: Python Worker + Rainproxy দিয়ে প্রক্সি ভিজিট করানো
 async function triggerPythonWorkerVisit(
   targetUrl: string,
   requestedCountry?: unknown
@@ -809,6 +811,7 @@ async function triggerPythonWorkerVisit(
         targetUrl,
         countryCode,
       }),
+      signal: AbortSignal.timeout(25000),
     });
 
     const workerData = await workerRes.json().catch(() => null);
@@ -1775,9 +1778,52 @@ export function createApp() {
   return app;
 }
 
+// ===========================================================================
+// STARTUP MIGRATION: Multi (5) Monthly Subscription expires_at
+// ===========================================================================
+
+/**
+ * Idempotent startup migration:
+ * Adds multi_entitlements.expires_at column if not already present, and
+ * backfills existing rows so they get 30 days of validity from their activated_at.
+ *
+ * Safe to run on every server start. Errors are logged but never crash the server.
+ */
+async function ensureMultiEntitlementsSchema(): Promise<void> {
+  try {
+    // 1) Add the column with a safe default so NOT NULL is satisfiable
+    await db.execute(sql`
+      ALTER TABLE multi_entitlements
+      ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ NOT NULL
+      DEFAULT (NOW() + INTERVAL '30 days')
+    `);
+
+    // 2) Backfill: for rows that were activated more than 1 day ago and got the
+    //    migration-time default, treat their real expiry as activated_at + 30 days.
+    //    This is a one-time correction and is idempotent because once
+    //    activated_at + 30d is written, subsequent runs find no matching rows.
+    await db.execute(sql`
+      UPDATE multi_entitlements
+      SET expires_at = activated_at + INTERVAL '30 days'
+      WHERE activated_at < NOW() - INTERVAL '1 day'
+        AND expires_at > activated_at + INTERVAL '29 days'
+    `);
+
+    console.log('[schema] multi_entitlements.expires_at migration completed.');
+  } catch (err) {
+    console.error('[schema] Failed to ensure multi_entitlements.expires_at:', err);
+    // Don't rethrow: server should still start so we don't break the whole app
+    // if the DB is temporarily unavailable.
+  }
+}
+
 async function startServer() {
   const app = createApp();
   const httpServer = http.createServer(app);
+
+  // Run schema migration before accepting requests
+  await ensureMultiEntitlementsSchema();
+
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {
