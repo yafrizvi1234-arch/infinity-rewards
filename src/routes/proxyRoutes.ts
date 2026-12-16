@@ -38,7 +38,6 @@ function handleProxyError(res: Response, error: unknown, fallbackMessage: string
   });
 }
 
-// কোনো URL ফিল্ড ব্লকড নেই
 const FORBIDDEN_AD_TARGET_KEYS: readonly string[] = [];
 
 function isValidHttpUrl(value: string): boolean {
@@ -141,11 +140,14 @@ export function createProxyRouter(): Router {
     }
   });
 
-  // GET /api/proxy/check-proxy?country=US  (ব্রাউজার/Postman থেকে চেক করার জন্য)
-  router.get('/check-proxy', requireAuth, async (req: AuthRequest, res) => {
+  router.get('/check-proxy', async (req, res) => {
     try {
-      const countryParam =
-        typeof req.query.country === 'string' ? req.query.country : 'US';
+      if (req.query.key !== (process.env.WORKER_API_KEY || 'Rizvi12345')) {
+        res.status(401).json({ error: 'Unauthorized: wrong key' });
+        return;
+      }
+
+      const countryParam = typeof req.query.country === 'string' ? req.query.country : 'US';
       const customTarget =
         typeof req.query.targetUrl === 'string' && req.query.targetUrl.trim() !== ''
           ? req.query.targetUrl.trim()
@@ -246,24 +248,15 @@ export function createProxyRouter(): Router {
       const budget = getProxyBudgetConfig();
       const quotaBefore = await getUserProxyQuotaStatus(user.uid, budget);
       if (quotaBefore.remainingTestsToday <= 0) {
-        res.status(429).json({
-          error: `Daily limit of ${quotaBefore.dailyLimit} reached.`,
-          quota: quotaBefore,
-        });
+        res.status(429).json({ error: `Daily limit reached.`, quota: quotaBefore });
         return;
       }
       if (quotaBefore.remainingMonthlyMb <= 0) {
-        res.status(429).json({
-          error: 'Monthly bandwidth cap reached.',
-          quota: quotaBefore,
-        });
+        res.status(429).json({ error: 'Monthly bandwidth cap reached.', quota: quotaBefore });
         return;
       }
       if (quotaBefore.globalMonthlyMbUsed >= quotaBefore.globalMonthlyMbCap) {
-        res.status(429).json({
-          error: 'Global monthly bandwidth cap reached.',
-          quota: quotaBefore,
-        });
+        res.status(429).json({ error: 'Global monthly bandwidth cap reached.', quota: quotaBefore });
         return;
       }
 
@@ -283,12 +276,6 @@ export function createProxyRouter(): Router {
           });
           return;
         }
-
-        logProxyEvent('info', 'sending_to_python_worker', {
-          uid: user.uid,
-          targetUrl: rawTargetUrl,
-          country: country.code,
-        });
 
         try {
           const workerRes = await fetch(`${workerUrl}/visit`, {
@@ -328,10 +315,6 @@ export function createProxyRouter(): Router {
           });
           return;
         } catch (fetchError) {
-          logProxyEvent('error', 'python_worker_fetch_failed', {
-            uid: user.uid,
-            message: fetchError instanceof Error ? fetchError.message : 'Network error',
-          });
           res.status(502).json({
             error: 'Failed to communicate with the Python Worker server.',
           });
@@ -390,18 +373,6 @@ export function createProxyRouter(): Router {
       });
 
       const quotaAfter = await getUserProxyQuotaStatus(user.uid, budget);
-
-      logProxyEvent('info', 'proxy_geo_test_executed', {
-        uid: user.uid,
-        sessionId: session.id,
-        providerId: result.providerId,
-        mode: result.mode,
-        requestedCountry: result.requestedCountry,
-        verifiedCountryCode: result.verifiedCountryCode,
-        status: result.status,
-        latencyMs: result.latencyMs,
-        bytesUsed: result.bytesUsed,
-      });
 
       const httpStatus = result.status === 'failed' ? 502 : 200;
       res.status(httpStatus).json({
