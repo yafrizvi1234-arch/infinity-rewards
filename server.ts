@@ -88,6 +88,12 @@ const DATA_DIR = path.join(ROOT_DIR, '.data');
 const MASTER_KEY_FILE = path.join(DATA_DIR, '.master.key');
 const ADSTERRA_API_BASE = 'https://api3.adsterratools.com/publisher';
 
+// Python Worker-এ পাঠানোর জন্য সাপোর্টেড ২০টি দেশ
+const WORKER_COUNTRIES = [
+  'US', 'AE', 'GB', 'CA', 'AU', 'DE', 'NL', 'SE', 'NZ', 'BE',
+  'AT', 'IE', 'BG', 'BR', 'CL', 'DJ', 'HK', 'JP', 'SG', 'MM',
+] as const;
+
 let fallbackEphemeralKey: Buffer | null = null;
 
 function ensureDataDir(): void {
@@ -758,6 +764,70 @@ function normalizeAndValidateTxId(raw: unknown): string {
   return normalized;
 }
 
+// নতুন হেল্পার: Python Worker + Rainproxy দিয়ে প্রক্সি ভিজিট করানো
+async function triggerPythonWorkerVisit(
+  targetUrl: string,
+  requestedCountry?: unknown
+): Promise<Record<string, unknown>> {
+  const workerUrl = process.env.PYTHON_WORKER_URL?.replace(/\/$/, '');
+  const workerApiKey = process.env.WORKER_API_KEY;
+
+  if (!workerUrl || !workerApiKey) {
+    return {
+      ok: false,
+      skipped: true,
+      error: 'Python Worker config missing (PYTHON_WORKER_URL / WORKER_API_KEY).',
+    };
+  }
+
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    return {
+      ok: false,
+      skipped: true,
+      error: 'Target URL must be a valid http(s) URL.',
+    };
+  }
+
+  let countryCode: string;
+  if (typeof requestedCountry === 'string') {
+    const upper = requestedCountry.trim().toUpperCase();
+    countryCode = (WORKER_COUNTRIES as readonly string[]).includes(upper)
+      ? upper
+      : WORKER_COUNTRIES[Math.floor(Math.random() * WORKER_COUNTRIES.length)];
+  } else {
+    countryCode = WORKER_COUNTRIES[Math.floor(Math.random() * WORKER_COUNTRIES.length)];
+  }
+
+  try {
+    const workerRes = await fetch(`${workerUrl}/visit`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': workerApiKey,
+      },
+      body: JSON.stringify({
+        targetUrl,
+        countryCode,
+      }),
+    });
+
+    const workerData = await workerRes.json().catch(() => null);
+
+    return {
+      ok: workerRes.ok && workerData?.status !== 'failed',
+      httpStatus: workerRes.status,
+      countryRequested: countryCode,
+      workerResponse: workerData,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      countryRequested: countryCode,
+      error: err instanceof Error ? err.message : 'Python worker request failed.',
+    };
+  }
+}
+
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
@@ -880,8 +950,18 @@ export function createApp() {
     }
   });
 
+  // UPDATED: Python Worker + Rainproxy প্রক্সি ভিজিট যোগ করা হলো
   app.post('/api/workspace/visit', requireAuth, async (req: AuthRequest, res) => {
     try {
+      const rawTargetUrl = String(
+        req.body?.url || req.body?.targetUrl || req.body?.smartlinkUrl || ''
+      ).trim();
+
+      let proxyVisit: Record<string, unknown> | null = null;
+      if (rawTargetUrl && /^https?:\/\//i.test(rawTargetUrl)) {
+        proxyVisit = await triggerPythonWorkerVisit(rawTargetUrl, req.body?.country);
+      }
+
       const result = await repo.recordVerifiedVisit({
         uid: req.verifiedUser!.uid,
         linkId: String(req.body?.linkId || ''),
@@ -891,7 +971,10 @@ export function createApp() {
         category: String(req.body?.category || 'Other'),
         points: Number(req.body?.points ?? 10),
       });
-      res.json(result);
+      res.json({
+        ...result,
+        proxyVisit,
+      });
     } catch (error) {
       handleRouteError(res, error, 'Failed to record visit.');
     }
@@ -1054,8 +1137,16 @@ export function createApp() {
     }
   });
 
+  // UPDATED: Python Worker + Rainproxy প্রক্সি ভিজিট যোগ করা হলো
   app.post('/api/links/visit-open', requireAuth, async (req: AuthRequest, res) => {
     try {
+      const targetUrl = String(req.body?.url || '').trim();
+
+      let proxyVisit: Record<string, unknown> | null = null;
+      if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
+        proxyVisit = await triggerPythonWorkerVisit(targetUrl, req.body?.country);
+      }
+
       const result = await repo.recordExternalLinkOpen({
         uid: req.verifiedUser!.uid,
         linkId: String(req.body?.linkId || ''),
@@ -1063,13 +1154,16 @@ export function createApp() {
         linkType: String(req.body?.linkType || 'smartlink'),
         category: String(req.body?.category || 'Other'),
         domain: String(req.body?.domain || 'example.com'),
-        url: String(req.body?.url || ''),
+        url: targetUrl,
         durationSec:
           typeof req.body?.durationSec === 'number' ? req.body.durationSec : undefined,
         cooldownSec:
           typeof req.body?.cooldownSec === 'number' ? req.body.cooldownSec : undefined,
       });
-      res.json(result);
+      res.json({
+        ...result,
+        proxyVisit,
+      });
     } catch (error) {
       handleRouteError(res, error, 'Failed to record link visit.');
     }
