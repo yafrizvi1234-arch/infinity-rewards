@@ -33,6 +33,10 @@ export const MULTI5_PLAN_ID = 'multi_5';
 export const MULTI5_PRICE_BDT = 50;
 export const MULTI5_CONCURRENT_LINKS = 5;
 
+// NEW: Multi 5 monthly subscription constants
+export const MULTI5_SUBSCRIPTION_DAYS = 30;
+export const MULTI5_SUBSCRIPTION_MS = MULTI5_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
+
 const DEFAULT_FALLBACK_AVATAR =
   'https://api.dicebear.com/9.x/shapes/svg?seed=infinity-member';
 
@@ -1410,6 +1414,10 @@ export async function getMyPaymentsAndEntitlement(uid: string) {
             approvedBy: ent.approvedBy,
             approvedByEmail: ent.approvedByEmail,
             activatedAtMs: ent.activatedAt.getTime(),
+            // 🔴 NEW: expiresAtMs রিটার্ন করা হচ্ছে
+            expiresAtMs: ent.expiresAt
+              ? ent.expiresAt.getTime()
+              : ent.activatedAt.getTime() + MULTI5_SUBSCRIPTION_MS,
             updatedAtMs: ent.updatedAt.getTime(),
           }
         : null,
@@ -1467,6 +1475,14 @@ export async function createPaymentRequest(params: {
   }
 }
 
+/**
+ * Admin approve/reject রিভিউ।
+ *
+ * Multi (5) এখন মাসিক (৩০ দিন) সাবস্ক্রিপশন।
+ * - প্রথমবার approve হলে: expiresAt = now + 30 দিন
+ * - আগে থেকে active থাকলে (রিনিউ): expiresAt = existing.expiresAt + 30 দিন
+ * - মেয়াদ শেষ হয়ে থাকলে: expiresAt = now + 30 দিন
+ */
 export async function reviewPaymentRequest(params: {
   requestId: string;
   decision: 'approved' | 'rejected';
@@ -1510,19 +1526,6 @@ export async function reviewPaymentRequest(params: {
             'Incomplete payment proof: cannot approve without valid 50 BDT proof.'
           );
         }
-
-        const existingEnt = await tx
-          .select({ uid: multiEntitlements.uid })
-          .from(multiEntitlements)
-          .where(eq(multiEntitlements.uid, paymentReq.uid))
-          .limit(1);
-
-        if (existingEnt.length > 0) {
-          throw new DomainError(
-            'Multi (5) is already active for this applicant. Please reject duplicate requests instead.',
-            409
-          );
-        }
       }
 
       await tx
@@ -1532,7 +1535,7 @@ export async function reviewPaymentRequest(params: {
           adminNote:
             cleanNote ||
             (params.decision === 'approved'
-              ? 'Payment verified — Multi (5) activated for applicant account.'
+              ? 'Payment verified — Multi (5) subscription activated/extended.'
               : 'Payment proof could not be verified.'),
           reviewedBy: params.adminUid,
           reviewedByEmail: params.adminEmail.slice(0, 120),
@@ -1542,19 +1545,65 @@ export async function reviewPaymentRequest(params: {
         .where(eq(paymentRequests.id, paymentReq.id));
 
       if (params.decision === 'approved') {
-        await tx.insert(multiEntitlements).values({
-          uid: paymentReq.uid,
-          planId: MULTI5_PLAN_ID,
-          active: true,
-          maxConcurrentLinks: MULTI5_CONCURRENT_LINKS,
-          amountBdt: MULTI5_PRICE_BDT,
-          sourceRequestId: paymentReq.id,
-          transactionId: paymentReq.transactionId,
-          approvedBy: params.adminUid,
-          approvedByEmail: params.adminEmail.slice(0, 120),
-          activatedAt: now,
-          updatedAt: now,
-        });
+        // 🔴 NEW: বর্তমান entitlement চেক করে expiresAt হিসাব করা
+        const existingRows = await tx
+          .select()
+          .from(multiEntitlements)
+          .where(eq(multiEntitlements.uid, paymentReq.uid))
+          .limit(1);
+
+        const existing = existingRows[0];
+        const nowMs = now.getTime();
+
+        const existingExpiresMs = existing
+          ? (existing.expiresAt
+              ? existing.expiresAt.getTime()
+              : existing.activatedAt.getTime() + MULTI5_SUBSCRIPTION_MS)
+          : 0;
+
+        // রিনিউ হলে বর্তমান expiry থেকে ৩০ দিন যোগ, নাহলে এখন থেকে ৩০ দিন
+        const nextExpiresMs =
+          existing && existing.active && existingExpiresMs > nowMs
+            ? existingExpiresMs + MULTI5_SUBSCRIPTION_MS
+            : nowMs + MULTI5_SUBSCRIPTION_MS;
+
+        const nextExpiresAt = new Date(nextExpiresMs);
+        const nextActivatedAt = existing ? existing.activatedAt : now;
+
+        if (existing) {
+          // আপডেট (রিনিউ)
+          await tx
+            .update(multiEntitlements)
+            .set({
+              active: true,
+              maxConcurrentLinks: MULTI5_CONCURRENT_LINKS,
+              amountBdt: MULTI5_PRICE_BDT,
+              sourceRequestId: paymentReq.id,
+              transactionId: paymentReq.transactionId,
+              approvedBy: params.adminUid,
+              approvedByEmail: params.adminEmail.slice(0, 120),
+              activatedAt: nextActivatedAt,
+              expiresAt: nextExpiresAt,
+              updatedAt: now,
+            })
+            .where(eq(multiEntitlements.uid, paymentReq.uid));
+        } else {
+          // নতুন entitlement তৈরি
+          await tx.insert(multiEntitlements).values({
+            uid: paymentReq.uid,
+            planId: MULTI5_PLAN_ID,
+            active: true,
+            maxConcurrentLinks: MULTI5_CONCURRENT_LINKS,
+            amountBdt: MULTI5_PRICE_BDT,
+            sourceRequestId: paymentReq.id,
+            transactionId: paymentReq.transactionId,
+            approvedBy: params.adminUid,
+            approvedByEmail: params.adminEmail.slice(0, 120),
+            activatedAt: now,
+            expiresAt: nextExpiresAt,
+            updatedAt: now,
+          });
+        }
       }
     });
   } catch (error) {
