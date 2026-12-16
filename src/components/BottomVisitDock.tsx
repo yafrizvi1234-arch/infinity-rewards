@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  ExternalLink,
   Globe,
   Layers,
   Maximize2,
@@ -114,7 +113,6 @@ function buildStaggerSchedule(batchIds: string[]): {
       openAtMsById[id] = 0;
       return;
     }
-    // Non-fixed randomized human delay between 3.8s and 8.6s (avoid repeating exact 5000ms or identical gaps)
     let gapMs = randomInt(STAGGER_MIN_MS, STAGGER_MAX_MS);
     if (Math.abs(gapMs - 5000) < 250 || Math.abs(gapMs - prevGapMs) < 400) {
       gapMs = gapMs < 5500 ? randomInt(6100, STAGGER_MAX_MS) : randomInt(STAGGER_MIN_MS, 4650);
@@ -274,8 +272,6 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
     return Math.max(cooldownsRef.current[item.id] ?? 0, localHoldUntilRef.current[item.id] ?? 0);
   }, []);
 
-  // STRICT Multi (5) Batch Picker:
-  // Every link inside a batch MUST belong to a distinct ownerId (max 1 link per owner per batch).
   const pickNextBatch = useCallback(
     (
       preferredFirstId?: string | null,
@@ -327,7 +323,6 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
         }
       }
 
-      // Strictly pick distinct owners only (no duplicate owner allowed in the same Multi-5 batch)
       for (let offset = 0; offset < ready.length && picked.length < limit; offset++) {
         const candidate = ready[(startIdx + offset) % ready.length];
         if (canPickDistinctOwner(candidate)) {
@@ -363,7 +358,6 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
     setSlotStates(initStates);
   }, []);
 
-  // Reset / start session when dock opens or user explicitly starts a new Visit session
   useEffect(() => {
     sessionTokenRef.current += 1;
 
@@ -399,11 +393,9 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
       preferredBatchIdsRef.current
     );
     initializeBatchSchedule(initialBatch);
-    // Intentionally reset only on open, sessionNonce, or explicit initialLinkId trigger
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, sessionNonce, initialLinkId]);
 
-  // Adjust active slots when switching Single <-> Multi (5) or when links list changes (strict 1 owner per slot)
   useEffect(() => {
     if (!isOpen || completingCycleRef.current) return;
 
@@ -650,7 +642,6 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
     [initializeBatchSchedule, linksById, pickNextBatch, triggerCelebrationBurst]
   );
 
-  // Auto-resume as soon as any cooled-down link becomes eligible again
   useEffect(() => {
     if (!isOpen || isPaused || isProcessingBatch || activeItems.length > 0 || links.length === 0) {
       return;
@@ -674,7 +665,6 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
   const executeConcurrentBatchRef = useRef(executeConcurrentBatch);
   executeConcurrentBatchRef.current = executeConcurrentBatch;
 
-  // High-precision active timer (250ms tick) driving randomized staggered openings & 20-35s dwell time
   useEffect(() => {
     if (!isOpen || isPaused || isProcessingBatch || activeItems.length === 0) return;
 
@@ -747,7 +737,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
 
   return (
     <aside
-      aria-label="In-app visit browser dock"
+      aria-label="In-app proxied visit dock"
       className={`fixed z-40 transition-all ${
         isExpanded
           ? 'inset-2 sm:inset-5'
@@ -756,7 +746,6 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
             }`
       }`}
     >
-      {/* Spark / confetti particle celebration layer */}
       <AnimatePresence>
         {celebrationBurst && (
           <motion.div
@@ -826,7 +815,6 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
             : 'border-[#00F5FF]/45'
         }`}
       >
-        {/* Top cycle progress bar */}
         <div className="h-1.5 w-full shrink-0 bg-[#050817]">
           <div
             className={`h-full transition-[width] duration-300 ${
@@ -838,7 +826,6 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
           />
         </div>
 
-        {/* Header Bar */}
         <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">
             <motion.span
@@ -868,11 +855,11 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                 <span className="truncate">
                   {isMultiRunning
                     ? `Multi (5) · ${openedCount}/${activeItems.length} Owners`
-                    : 'In-App Browser Visit'}
+                    : 'Proxied Visit Session'}
                 </span>
                 {activeItems.length > 0 && (
                   <span className="font-mono-num rounded bg-[#00F5FF]/20 px-1.5 py-0.5 text-[10px] font-bold text-[#00F5FF]">
-                    {isProcessingBatch ? 'Sync' : `${remainingSec}s`}
+                    {isProcessingBatch ? 'Syncing' : `${remainingSec}s`}
                   </span>
                 )}
               </div>
@@ -976,7 +963,6 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
           </div>
         </div>
 
-        {/* Full-Height In-App Browser Viewer */}
         {activeItems.length > 0 ? (
           <div
             className={
@@ -985,7 +971,6 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                 : 'pointer-events-none h-0 overflow-hidden opacity-0'
             }
           >
-            {/* Tab Strip for Multi (5) Distinct-Owner Staggered Tabs */}
             <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/10 bg-[#050817]/95 px-2.5 py-1.5">
               {activeItems.map((item, idx) => {
                 const openAtMs = openAtMsById[item.id] ?? 0;
@@ -1036,48 +1021,33 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                   </button>
                 );
               })}
-
-              {focusedItem && (
-                <a
-                  href={focusedItem.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={`Open ${focusedItem.title} in browser tab`}
-                  className="ml-auto flex shrink-0 items-center gap-1 rounded-lg border border-[#00F5FF]/35 bg-[#00F5FF]/10 px-2 py-1 text-[10px] font-semibold text-[#00F5FF] hover:bg-[#00F5FF]/20"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  <span className="hidden sm:inline">Open Tab</span>
-                </a>
-              )}
             </div>
 
-            {/* Spacious Real In-App Viewport Stage */}
+            {/* ✅ SAFE PROXY-ROUTED STAGE: কোনো iframe বা সরাসরি লিংক লোড হচ্ছে না */}
             <div
-              className={`relative w-full bg-white ${
-                isExpanded
-                  ? 'min-h-[320px] flex-1'
-                  : 'h-[260px] sm:h-[320px]'
+              className={`relative w-full overflow-hidden bg-gradient-to-br from-[#070B20] via-[#0B1233] to-[#060918] ${
+                isExpanded ? 'min-h-[320px] flex-1' : 'h-[220px] sm:h-[260px]'
               }`}
             >
               {activeItems.map((item) => {
                 const openAtMs = openAtMsById[item.id] ?? 0;
                 const isOpened = elapsedActiveMs >= openAtMs;
                 const isFocused = item.id === effectiveFocusedId;
+                if (!isFocused) return null;
 
                 if (!isOpened) {
-                  if (!isFocused) return null;
                   const waitSec = Math.max(1, Math.ceil((openAtMs - elapsedActiveMs) / 1000));
                   return (
                     <div
                       key={item.id}
-                      className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#070B20] px-4 text-center"
+                      className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 px-4 text-center"
                     >
                       <Clock className="h-7 w-7 animate-pulse text-[#00F5FF]" />
                       <p className="text-xs font-bold text-white">
-                        Opening {item.domain || item.title} in {waitSec}s...
+                        Queuing {item.domain || item.title} in {waitSec}s...
                       </p>
                       <p className="max-w-xs text-[11px] text-slate-400">
-                        Randomized human delay (3.8–8.6s) · Unique publisher:{' '}
+                        Randomized human delay (3.8–8.6s) · Publisher:{' '}
                         {item.managedLink?.ownerName || 'Member'}
                       </p>
                     </div>
@@ -1085,27 +1055,39 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                 }
 
                 return (
-                  <iframe
+                  <div
                     key={item.id}
-                    src={item.url}
-                    title={item.title}
-                    sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
-                    referrerPolicy="no-referrer"
-                    loading="eager"
-                    className={`absolute inset-0 h-full w-full border-0 bg-white ${
-                      isFocused ? 'z-20' : 'z-10'
-                    }`}
-                  />
+                    className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 px-6 text-center"
+                  >
+                    <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl border border-[#00F5FF]/40 bg-[#00F5FF]/10 shadow-[0_0_24px_rgba(0,245,255,0.25)]">
+                      <ShieldCheck className="h-6 w-6 text-[#00FF87]" />
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold text-white sm:text-sm">
+                        Residential Proxy Visit in Progress
+                      </p>
+                      <p className="font-mono-num text-[11px] text-[#00F5FF]">
+                        {item.domain || item.title}
+                      </p>
+                      <p className="max-w-md text-[11px] leading-relaxed text-slate-400">
+                        Request is routed server-side through rotating residential proxy network.
+                        Dwell time: 20–35s before verified completion.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-[10px] font-semibold text-emerald-300">
+                      <span className="h-1.5 w-1.5 animate-ping rounded-full bg-emerald-400" />
+                      <span>Server-Side Proxy Active · No Direct Client IP Leak</span>
+                    </div>
+                  </div>
                 );
               })}
             </div>
 
-            {/* Anti-Ban Safety Footer */}
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-[#050817] px-3 py-1.5 text-[10px] text-slate-400">
               <span className="flex items-center gap-1.5 truncate">
                 <ShieldCheck className="h-3 w-3 shrink-0 text-[#00FF87]" />
                 <span className="truncate">
-                  Dwell 20–35s · Random Delay · 12–24h Cooldown
+                  Dwell 20–35s · Random Delay · 12–24h Cooldown · Proxy Routed
                   {focusedItem?.targetGeos && focusedItem.targetGeos.length > 0
                     ? ` · GEO: ${focusedItem.targetGeos.slice(0, 4).join('/')}`
                     : ''}
