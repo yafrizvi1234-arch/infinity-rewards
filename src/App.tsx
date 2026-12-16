@@ -100,6 +100,8 @@ import {
   UserProfileData,
   VisitMode,
   VisitTab,
+  // 🔴 NEW: Multi 5 monthly subscription helper
+  getMulti5SubscriptionStatus,
 } from './types';
 
 import { validateAndNormalizeUrl } from './utils/urlValidator';
@@ -664,9 +666,14 @@ export default function App() {
     };
   }, [authUser, isEmailVerified, clearAdminSessionState, retryNonce]);
 
-  const isMulti5Active = isAdmin || Boolean(multiEntitlement?.active);
+  // 🔴 NEW: Multi (5) monthly subscription status
+  // Active iff: multiEntitlement.active AND expiresAtMs > nowMs
+  // Admin is always active regardless of subscription.
+  const multi5Status = getMulti5SubscriptionStatus(multiEntitlement, nowMs);
+  const multi5DaysLeft = multi5Status.daysLeft;
+  const isMulti5Active = isAdmin || multi5Status.active;
 
-  // Automatically switch to Multi (5) once entitlement activates; fallback to Single if revoked
+  // Automatically switch to Multi (5) once subscription activates; revert to Single when expired/revoked
   useEffect(() => {
     if (isMulti5Active) {
       if (!autoEnabledMultiRef.current) {
@@ -2292,6 +2299,7 @@ export default function App() {
         }}
       />
 
+      {/* 🔴 NEW: multi5DaysLeft prop sent to BottomVisitDock */}
       <BottomVisitDock
         isOpen={Boolean(autoVisitSession?.active)}
         links={activeDockLinks}
@@ -2299,6 +2307,7 @@ export default function App() {
         preferredBatchIds={autoVisitSession?.preferredBatchIds}
         sessionNonce={autoVisitSession?.nonce ?? 0}
         isMulti5Active={isMulti5Active}
+        multi5DaysLeft={multi5DaysLeft}
         visitMode={visitMode}
         cooldowns={state.cooldowns}
         nowMs={nowMs}
