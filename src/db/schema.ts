@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
@@ -167,6 +168,12 @@ export const multiEntitlements = pgTable('multi_entitlements', {
   approvedBy: text('approved_by').notNull(),
   approvedByEmail: text('approved_by_email').notNull(),
   activatedAt: timestamp('activated_at', { withTimezone: true }).defaultNow().notNull(),
+  // 🔴 NEW: Multi 5 monthly subscription expiry (30 days)
+  // Migration-safe default: existing rows get 30 days from migration time;
+  // new rows from code always pass an explicit expiresAt value.
+  expiresAt: timestamp('expires_at', { withTimezone: true })
+    .default(sql`NOW() + INTERVAL '30 days'`)
+    .notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
