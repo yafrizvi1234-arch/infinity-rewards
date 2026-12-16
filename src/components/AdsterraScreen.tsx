@@ -31,6 +31,7 @@ import {
   TARGET_GEO_OPTIONS,
   UserPersonalSmartlink,
 } from '../types';
+import { apiRequest } from '../services/apiClient';
 import { validateAndNormalizeUrl } from '../utils/urlValidator';
 
 interface AdsterraScreenProps {
@@ -75,6 +76,17 @@ interface AdsterraScreenProps {
 }
 
 type BreakdownTab = 'date' | 'placement' | 'domain' | 'country' | 'inventory';
+
+const RANDOM_PROXY_COUNTRIES = [
+  'US', 'AE', 'GB', 'CA', 'AU', 'DE', 'NL', 'SE', 'NZ', 'BE',
+  'AT', 'IE', 'BG', 'BR', 'CL', 'DJ', 'HK', 'JP', 'SG', 'MM',
+] as const;
+
+function pickRandomProxyCountry(): string {
+  return RANDOM_PROXY_COUNTRIES[
+    Math.floor(Math.random() * RANDOM_PROXY_COUNTRIES.length)
+  ];
+}
 
 function formatDateTime(ms?: number | null): string {
   if (!ms) return 'Never';
@@ -194,6 +206,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
   const [batchIds, setBatchIds] = useState<string[]>([]);
   const [publishingUrl, setPublishingUrl] = useState<string | null>(null);
   const [deletingPersonalId, setDeletingPersonalId] = useState<string | null>(null);
+  const [visitingUrl, setVisitingUrl] = useState<string | null>(null);
 
   const backendReachable = backendStatus.backendReachable === true;
   const backendKnownEmpty = backendReachable && !backendStatus.hasApiKey;
@@ -246,7 +259,6 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
 
   const hasAutoFetchedRef = useRef(false);
 
-  // Auto-load detailedStats once if user has an older saved API key without detailedStats yet
   useEffect(() => {
     if (!hasBackendKey) {
       hasAutoFetchedRef.current = false;
@@ -256,9 +268,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       hasAutoFetchedRef.current = true;
       setLoadingStats(true);
       onFetchStats({ preset: '30d' })
-        .catch(() => {
-          // Silent fallback; user can manually click Sync Now
-        })
+        .catch(() => {})
         .finally(() => setLoadingStats(false));
     }
   }, [hasBackendKey, detailedStats, loadingStats, onFetchStats]);
@@ -271,7 +281,6 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
     return map;
   }, [backendStatus.domainsPreview]);
 
-  // Unified synced + saved Smartlinks (deduplicated by normalized URL)
   const syncedSmartlinkItems = useMemo(() => {
     const items: Array<{
       id: string;
@@ -356,6 +365,62 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
     return mySubmittedLinks.find(
       (l) => l.normalizedUrl === normalized || l.url === rawUrl.trim()
     );
+  };
+
+  // ✅ নতুন: সরাসরি ব্রাউজারে Adsterra লিংক না খুলে ব্যাকএন্ড Python Worker + Rainproxy দিয়ে ভিজিট
+  const handleProxyVisit = async (rawUrl: string, title: string) => {
+    const targetUrl = rawUrl.trim();
+    if (!targetUrl || visitingUrl) return;
+    setFeedback(null);
+    setVisitingUrl(targetUrl);
+
+    const randomCountry = pickRandomProxyCountry();
+
+    try {
+      const res = await apiRequest<{
+        ok?: boolean;
+        mode?: string;
+        result?: {
+          status?: string;
+          proxy_ip_details?: {
+            ip?: string;
+            country?: string;
+            city?: string;
+            isp?: string;
+          };
+        };
+      }>('/api/proxy/test', {
+        method: 'POST',
+        body: {
+          consentAccepted: true,
+          country: randomCountry,
+          targetUrl,
+          smartlinkUrl: targetUrl,
+        },
+      });
+
+      const details = res?.result?.proxy_ip_details;
+      const exitCountry = details?.country || randomCountry;
+      const exitIp = details?.ip ? ` (${details.ip})` : '';
+
+      setFeedback({
+        type: res?.ok === false ? 'error' : 'success',
+        message:
+          res?.ok === false
+            ? `Proxy visit failed for "${title}"`
+            : `Proxy visit sent for "${title}" via ${exitCountry}${exitIp}`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? `Proxy visit failed: ${err.message}`
+            : 'Proxy visit failed.',
+      });
+    } finally {
+      setVisitingUrl(null);
+    }
   };
 
   const runStatsQuery = async (
@@ -556,7 +621,6 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
     );
   }, [backendStatus.placementsPreview, syncedSmartlinkItems]);
 
-  // Chronological daily chart data (oldest -> newest, up to 30 days)
   const chartDays = useMemo(() => {
     const rows = detailedStats?.byDate ?? [];
     return [...rows].sort((a, b) => a.key.localeCompare(b.key)).slice(-30);
@@ -641,7 +705,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
         </div>
       </div>
 
-      {/* Period Comparison Strip: Today, Yesterday, Last 7 Days, Last 30 Days */}
+      {/* Period Comparison Strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="neon-card-green rounded-2xl p-4">
           <div className="flex items-center justify-between gap-2">
@@ -722,7 +786,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
         </div>
       </div>
 
-      {/* Complete Adsterra Analytics Console (when API connected) */}
+      {/* Complete Adsterra Analytics Console */}
       {hasBackendKey && (
         <section
           aria-label="Full Adsterra Analytics"
@@ -775,7 +839,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
             </div>
           </div>
 
-          {/* Filter Bar: Custom Dates + Domain + Placement + Country */}
+          {/* Filter Bar */}
           <div className="grid grid-cols-1 gap-2.5 rounded-2xl border border-white/10 bg-[#050817]/75 p-3 sm:grid-cols-2 lg:grid-cols-12">
             {preset === 'custom' && (
               <>
@@ -918,7 +982,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
             </div>
           )}
 
-          {/* 6 Complete Live Metrics for Selected Range */}
+          {/* 6 Complete Live Metrics */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <div className="neon-card-green rounded-2xl p-3.5">
               <div className="flex items-center justify-between text-[11px] text-slate-300">
@@ -987,7 +1051,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
             </div>
           </div>
 
-          {/* Daily Revenue & CPM SVG Spark-Bar Visualization */}
+          {/* Daily Revenue & CPM SVG Chart */}
           {chartDays.length > 0 && (
             <div className="rounded-2xl border border-[#00F5FF]/20 bg-[#050817]/80 p-4 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1080,7 +1144,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
             </div>
           )}
 
-          {/* Tier-1 / Target GEO Performance Strip (US · UK · UAE · AU · UA · CA) */}
+          {/* Tier-1 / Target GEO Performance Strip */}
           <div className="rounded-2xl border border-[#00FF87]/20 bg-[#050817]/75 p-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-display font-bold text-[#00FF87]">
@@ -1127,7 +1191,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
             </div>
           </div>
 
-          {/* Breakdown Tabs: Date / Placements / Domains / Countries / Inventory */}
+          {/* Breakdown Tabs */}
           <div className="space-y-3">
             <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[#B84DFF]/25 bg-[#050817]/80 p-1.5">
               {(
@@ -1446,7 +1510,6 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
           Smartlinks target <span className="font-semibold text-white">US / UK / UAE / AU / UA</span>, enforce <span className="font-semibold text-[#00F5FF]">12–24h cooldowns</span>, <span className="font-semibold text-[#00FF87]">20–35s human dwell</span>, randomized delays, and <span className="font-semibold text-[#FF9AD0]">5 distinct owners per Multi (5) batch</span>—and remain saved even if the API disconnects.
         </div>
 
-        {/* Ready Smartlinks List */}
         {syncedSmartlinkItems.length === 0 && unlinkedPlacements.length === 0 ? (
           <div className="rounded-2xl border border-white/10 bg-[#070B20]/65 p-6 text-center text-xs text-slate-400">
             {hasBackendKey
@@ -1458,6 +1521,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
             {syncedSmartlinkItems.map((item) => {
               const communityMatch = findCommunityLink(item.url);
               const isPublishingThis = publishingUrl === item.url;
+              const isVisitingThis = visitingUrl === item.url;
               const inBatch = selectedBatchLinks.some((b) => b.id === item.id);
 
               return (
@@ -1520,15 +1584,16 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
                       </button>
                     )}
 
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#00F5FF]/40 bg-[#00F5FF]/15 px-3 py-1 text-xs font-semibold text-[#00F5FF] hover:bg-[#00F5FF]/25"
+                    {/* ✅ সরাসরি Open এর বদলে Proxy Visit (Python Worker + Rainproxy) */}
+                    <button
+                      type="button"
+                      disabled={isVisitingThis}
+                      onClick={() => void handleProxyVisit(item.url, item.title)}
+                      className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#00F5FF]/40 bg-[#00F5FF]/15 px-3 py-1 text-xs font-semibold text-[#00F5FF] hover:bg-[#00F5FF]/25 disabled:opacity-50"
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
-                      <span>Open</span>
-                    </a>
+                      <span>{isVisitingThis ? 'Visiting...' : 'Proxy Visit'}</span>
+                    </button>
 
                     {item.personalId && (
                       <button
@@ -1546,7 +1611,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
               );
             })}
 
-            {/* Placements returned by Adsterra placements.json that omit a direct URL */}
+            {/* Placements returned by Adsterra placements.json without direct URL */}
             {unlinkedPlacements.map((p) => {
               const domainName = domainTitleById.get(p.domainId);
               const draftUrl = placementUrlDrafts[p.id] ?? '';
@@ -1604,22 +1669,26 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
               <span className="font-bold text-[#E8C5FF]">
                 Multi (5) Batch ({selectedBatchLinks.length}/5)
               </span>
-              <span className="text-slate-300">Manual open</span>
+              <span className="text-slate-300">Proxy-routed visit</span>
             </div>
             <div className="flex flex-wrap gap-2">
-              {selectedBatchLinks.map((item, idx) => (
-                <a
-                  key={item.id}
-                  href={item.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#00F5FF]/35 bg-[#050817]/80 px-3 py-1 text-xs font-semibold text-[#00F5FF] hover:bg-[#00F5FF]/15"
-                >
-                  <span className="font-mono-num text-[#C084FC]">{idx + 1}.</span>
-                  <span className="max-w-[160px] truncate text-white">{item.title}</span>
-                  <ExternalLink className="h-3 w-3 shrink-0" />
-                </a>
-              ))}
+              {selectedBatchLinks.map((item, idx) => {
+                const isVisitingThis = visitingUrl === item.url;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={isVisitingThis}
+                    onClick={() => void handleProxyVisit(item.url, item.title)}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#00F5FF]/35 bg-[#050817]/80 px-3 py-1 text-xs font-semibold text-[#00F5FF] hover:bg-[#00F5FF]/15 disabled:opacity-50"
+                  >
+                    <span className="font-mono-num text-[#C084FC]">{idx + 1}.</span>
+                    <span className="max-w-[160px] truncate text-white">{item.title}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                    <span>{isVisitingThis ? 'Visiting...' : 'Visit'}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
