@@ -7,6 +7,14 @@ import {
   PaymentMethod,
   PaymentNumbersConfig,
   PaymentRequestRecord,
+  // NEW: Multi 5 monthly subscription helpers
+  MULTI5_SUBSCRIPTION_DAYS,
+  MULTI5_SUBSCRIPTION_MS,
+  MULTI5_RENEW_WARN_DAYS,
+  isMulti5EntitlementLive,
+  getMulti5DaysLeft,
+  computeNextMulti5ExpiryMs,
+  isMulti5RenewalSoon,
 } from '../types';
 import {
   apiRequest,
@@ -15,6 +23,17 @@ import {
 } from './apiClient';
 import { assertVerifiedAdminSession } from './linkService';
 import { uploadPaymentScreenshot } from './storageService';
+
+// Re-export Multi 5 helpers so components can import from a single place
+export {
+  MULTI5_SUBSCRIPTION_DAYS,
+  MULTI5_SUBSCRIPTION_MS,
+  MULTI5_RENEW_WARN_DAYS,
+  isMulti5EntitlementLive,
+  getMulti5DaysLeft,
+  computeNextMulti5ExpiryMs,
+  isMulti5RenewalSoon,
+};
 
 export const MULTI5_PLAN_ID = 'multi_5' as const;
 export const MULTI5_PRICE_BDT = 50;
@@ -134,6 +153,13 @@ export async function updatePaymentNumbersConfigSecure(params: {
   return res.config;
 }
 
+/**
+ * Multi (5) সাবস্ক্রিপশন কেনা / রিনিউ করার জন্য নতুন পেমেন্ট রিকোয়েস্ট।
+ *
+ * রিনিউ করার ক্ষেত্রেও এই একই ফাংশন ব্যবহার করা হয় — ব্যাকএন্ডে
+ * admin approve করার সময় বর্তমান expiresAtMs দেখে ৩০ দিন যোগ হবে
+ * (মেয়াদ শেষ হয়ে থাকলে এখন থেকে ৩০ দিন)।
+ */
 export async function submitMulti5PaymentRequest(params: {
   uid: string;
   userName: string;
@@ -188,6 +214,10 @@ export async function submitMulti5PaymentRequest(params: {
   return res.id;
 }
 
+/**
+ * Admin approve/reject। Approve হলে ব্যাকএন্ডে Multi 5 entitlement
+ * তৈরি বা রিনিউ হবে (expiresAtMs সহ)।
+ */
 export async function reviewPaymentRequestSecure(params: {
   request: PaymentRequestRecord;
   decision: 'approved' | 'rejected';
@@ -242,6 +272,14 @@ export function subscribeMyPaymentRequests(
   );
 }
 
+/**
+ * ব্যাকএন্ড থেকে entitlement নিয়ে আসে এবং `expiresAtMs` নিশ্চিত করে।
+ *
+ * ব্যাকওয়ার্ড কম্প্যাটিবিলিটি:
+ * - যদি API পুরোনো ফরম্যাটে শুধু `activatedAtMs` পাঠায় (expiresAtMs ছাড়া),
+ *   তাহলে `activatedAtMs + 30 দিন` ধরে ফিল্ডটি তৈরি করা হয়।
+ * - যদি দুটোই না থাকে, expiresAtMs = 0 (expired হিসেবে ধরা হবে)।
+ */
 export function subscribeMyMultiEntitlement(
   _uid: string,
   onUpdate: (entitlement: MultiEntitlementRecord | null) => void,
@@ -254,7 +292,25 @@ export function subscribeMyMultiEntitlement(
         requests: PaymentRequestRecord[];
         entitlement: MultiEntitlementRecord | null;
       }>('/api/payments/me');
-      return res.entitlement ?? null;
+
+      const ent = res.entitlement;
+      if (!ent) return null;
+
+      // Normalize expiresAtMs for backwards compatibility
+      const rawExpires = (ent as Partial<MultiEntitlementRecord>).expiresAtMs;
+      if (typeof rawExpires === 'number' && rawExpires > 0) {
+        return ent;
+      }
+
+      const activatedAtMs =
+        typeof ent.activatedAtMs === 'number' && ent.activatedAtMs > 0
+          ? ent.activatedAtMs
+          : 0;
+
+      return {
+        ...ent,
+        expiresAtMs: activatedAtMs > 0 ? activatedAtMs + MULTI5_SUBSCRIPTION_MS : 0,
+      };
     },
     onUpdate,
     onError,
@@ -281,4 +337,68 @@ export function subscribeAdminPaymentRequests(
     onError,
     20000
   );
+}
+
+// ---------------------------------------------------------------------------
+// Multi (5) Monthly Subscription — UI Status Helper
+// ---------------------------------------------------------------------------
+
+export interface Multi5SubscriptionStatus {
+  /** এখন Multi 5 সক্রিয় কি না (active + expiresAtMs > now) */
+  active: boolean;
+  /** কত দিন বাকি (rounded up), expired হলে null */
+  daysLeft: number | null;
+  /** expiry timestamp (epoch ms), না থাকলে null */
+  expiresAtMs: number | null;
+  /** ৩ দিন বা কম বাকি — রিনিউ ওয়ার্নিং দেখানোর জন্য */
+  isExpiringSoon: boolean;
+  /** মেয়াদ শেষ হয়ে গেছে (activated কিন্তু expiresAtMs <= now) */
+  isExpired: boolean;
+  /** নতুন পেমেন্ট (কেনা বা রিনিউ) সাবমিট করা যাবে কি না */
+  canPurchaseOrRenew: boolean;
+  /** UI-তে দেখানোর জন্য রেডি-মেড লেবেল */
+  label: string;
+}
+
+/**
+ * Multi 5 সাবস্ক্রিপশনের সম্পূর্ণ স্টেটাস এক জায়গায়।
+ *
+ * App.tsx / VisitModal.tsx / HomeDashboard.tsx — সব জায়গায় এটাই ব্যবহার করুন।
+ */
+export function getMulti5SubscriptionStatus(
+  entitlement: MultiEntitlementRecord | null | undefined,
+  nowMs: number = Date.now()
+): Multi5SubscriptionStatus {
+  const active = isMulti5EntitlementLive(entitlement, nowMs);
+  const daysLeft = getMulti5DaysLeft(entitlement, nowMs);
+  const expiresAtMs =
+    entitlement && typeof entitlement.expiresAtMs === 'number'
+      ? entitlement.expiresAtMs
+      : null;
+  const isExpiringSoon = isMulti5RenewalSoon(entitlement, nowMs);
+  const isExpired = Boolean(
+    entitlement &&
+      entitlement.active &&
+      typeof entitlement.expiresAtMs === 'number' &&
+      entitlement.expiresAtMs <= nowMs
+  );
+
+  let label: string;
+  if (active && daysLeft !== null) {
+    label = isExpiringSoon ? `Renew in ${daysLeft}d` : `${daysLeft}d left`;
+  } else if (isExpired) {
+    label = 'Expired · Renew';
+  } else {
+    label = 'Not Active';
+  }
+
+  return {
+    active,
+    daysLeft,
+    expiresAtMs,
+    isExpiringSoon,
+    isExpired,
+    canPurchaseOrRenew: !active || isExpiringSoon,
+    label,
+  };
 }
