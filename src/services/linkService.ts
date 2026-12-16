@@ -21,6 +21,18 @@ export const MIN_COOLDOWN_SEC = 12 * 3600;
 export const MAX_COOLDOWN_SEC = 24 * 3600;
 export const DEFAULT_SPAM_COOLDOWN_SEC = 18 * 3600;
 
+// Python Worker + Rainproxy-তে সাপোর্টেড ২০টি দেশ (এখান থেকে প্রতিবার র‍্যান্ডম বেছে নেওয়া হবে)
+const RANDOM_PROXY_COUNTRIES = [
+  'US', 'AE', 'GB', 'CA', 'AU', 'DE', 'NL', 'SE', 'NZ', 'BE',
+  'AT', 'IE', 'BG', 'BR', 'CL', 'DJ', 'HK', 'JP', 'SG', 'MM',
+] as const;
+
+function pickRandomProxyCountry(): string {
+  return RANDOM_PROXY_COUNTRIES[
+    Math.floor(Math.random() * RANDOM_PROXY_COUNTRIES.length)
+  ];
+}
+
 export function getRandomCooldownSec(): number {
   return (
     Math.floor(Math.random() * (MAX_COOLDOWN_SEC - MIN_COOLDOWN_SEC + 1)) +
@@ -231,18 +243,26 @@ export async function recordExternalLinkOpen(params: {
   uid: string;
   link: ManagedLink;
 }): Promise<string> {
-  const res = await apiRequest<{ id: string }>('/api/links/visit-open', {
-    method: 'POST',
-    body: {
-      linkId: params.link.id,
-      linkTitle: params.link.title,
-      linkType: params.link.type,
-      category: params.link.category,
-      domain: params.link.domain,
-      url: params.link.url,
-      cooldownSec: clampSafeCooldownSec(params.link.cooldownSec),
-    },
-  });
+  // প্রতিবার সম্পূর্ণ র‍্যান্ডম দেশ বেছে Python Worker + Rainproxy-তে পাঠানো হচ্ছে।
+  // Rainproxy নিজেই প্রতি নতুন কানেকশনে নতুন আইপি (রোটেটিং রেসিডেন্সিয়াল) দেবে।
+  const randomCountry = pickRandomProxyCountry();
+
+  const res = await apiRequest<{ id: string; proxyVisit?: unknown }>(
+    '/api/links/visit-open',
+    {
+      method: 'POST',
+      body: {
+        linkId: params.link.id,
+        linkTitle: params.link.title,
+        linkType: params.link.type,
+        category: params.link.category,
+        domain: params.link.domain,
+        url: params.link.url,
+        country: randomCountry,
+        cooldownSec: clampSafeCooldownSec(params.link.cooldownSec),
+      },
+    }
+  );
 
   emitSyncTopics('links-visits');
   return res.id;
