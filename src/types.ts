@@ -38,6 +38,16 @@ export interface PaymentRequestRecord {
   updatedAtMs: number;
 }
 
+/**
+ * Multi (5) Monthly Subscription Entitlement
+ *
+ * Multi 5 এখন মাসিক (৩০ দিন) সাবস্ক্রিপশন হিসেবে কাজ করবে।
+ * - `activatedAtMs` : প্রথমবার অ্যাক্টিভ হওয়ার (বা সর্বশেষ রিনিউর) সময়
+ * - `expiresAtMs`   : কারেন্ট সাবস্ক্রিপশন কখন শেষ হবে (epoch ms)
+ *
+ * অ্যাপে `isMulti5Active` নির্ধারণের সময় অবশ্যই
+ * `expiresAtMs > Date.now()` চেক করতে হবে।
+ */
 export interface MultiEntitlementRecord {
   uid: string;
   planId: 'multi_5';
@@ -49,7 +59,82 @@ export interface MultiEntitlementRecord {
   approvedBy: string;
   approvedByEmail: string;
   activatedAtMs: number;
+  /** 🔴 NEW: epoch ms — কখন সাবস্ক্রিপশন শেষ হবে (৩০ দিন পর) */
+  expiresAtMs: number;
   updatedAtMs: number;
+}
+
+// ---------------------------------------------------------------------------
+// Multi (5) Monthly Subscription Helpers
+// ---------------------------------------------------------------------------
+
+/** Multi 5 সাবস্ক্রিপশনের মেয়াদ (দিন) */
+export const MULTI5_SUBSCRIPTION_DAYS = 30;
+
+/** Multi 5 সাবস্ক্রিপশনের মেয়াদ (মিলিসেকেন্ড) */
+export const MULTI5_SUBSCRIPTION_MS =
+  MULTI5_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
+
+/** মেয়াদ শেষ হওয়ার কত দিন আগে "Renew soon" ওয়ার্নিং দেখানো হবে */
+export const MULTI5_RENEW_WARN_DAYS = 3;
+
+/**
+ * Multi 5 সাবস্ক্রিপশন এখনো সক্রিয় কি না
+ */
+export function isMulti5EntitlementLive(
+  entitlement: MultiEntitlementRecord | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!entitlement) return false;
+  if (!entitlement.active) return false;
+  if (typeof entitlement.expiresAtMs !== 'number') return false;
+  return entitlement.expiresAtMs > nowMs;
+}
+
+/**
+ * Multi 5 সাবস্ক্রিপশনে কত দিন বাকি আছে (সম্পূর্ণ দিন, up-rounded)
+ * মেয়াদ শেষ হলে null রিটার্ন করবে।
+ */
+export function getMulti5DaysLeft(
+  entitlement: MultiEntitlementRecord | null | undefined,
+  nowMs: number = Date.now()
+): number | null {
+  if (!isMulti5EntitlementLive(entitlement, nowMs)) return null;
+  const remainingMs = entitlement!.expiresAtMs - nowMs;
+  return Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
+}
+
+/**
+ * নতুন সাবস্ক্রিপশন বা রিনিউর জন্য পরবর্তী expiresAtMs হিসাব করে
+ * - যদি কারেন্ট entitlement সক্রিয় থাকে → বর্তমান expiresAtMs থেকে ৩০ দিন যোগ
+ * - যদি না থাকে বা মেয়াদ শেষ হয়ে থাকে → এখন থেকে ৩০ দিন
+ */
+export function computeNextMulti5ExpiryMs(
+  existing: MultiEntitlementRecord | null | undefined,
+  nowMs: number = Date.now()
+): number {
+  const subMs = MULTI5_SUBSCRIPTION_MS;
+  if (
+    existing &&
+    existing.active &&
+    typeof existing.expiresAtMs === 'number' &&
+    existing.expiresAtMs > nowMs
+  ) {
+    return existing.expiresAtMs + subMs;
+  }
+  return nowMs + subMs;
+}
+
+/**
+ * মেয়াদ শেষ হওয়ার কত দিন বাকি (রিনিউ ওয়ার্নিংয়ের জন্য)
+ */
+export function isMulti5RenewalSoon(
+  entitlement: MultiEntitlementRecord | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  const daysLeft = getMulti5DaysLeft(entitlement, nowMs);
+  if (daysLeft === null) return false;
+  return daysLeft <= MULTI5_RENEW_WARN_DAYS;
 }
 
 export interface PaymentNumbersConfig {
