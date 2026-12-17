@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, desc, eq, ne, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, or, sql } from 'drizzle-orm';
 import { computeUrlKey, validateAndNormalizeUrl } from '../utils/urlValidator.ts';
 import { db } from './index.ts';
 import {
@@ -7,6 +7,7 @@ import {
   adsterraIntegrations,
   adsterraVault,
   follows,
+  linkImpressions,
   linkReports,
   links,
   linkVisits,
@@ -32,6 +33,47 @@ export const DEFAULT_COOLDOWN_SEC = 18 * 3600;
 export const MULTI5_PLAN_ID = 'multi_5';
 export const MULTI5_PRICE_BDT = 50;
 export const MULTI5_CONCURRENT_LINKS = 5;
+export const CREDITS_100_PLAN_ID = 'credits_100';
+export const CREDITS_100_PRICE_BDT = 50;
+export const CREDITS_100_AMOUNT = 100;
+export const CREDITS_200_PLAN_ID = 'credits_200';
+export const CREDITS_200_PRICE_BDT = 100;
+export const CREDITS_200_AMOUNT = 200;
+
+export type SupportedPaymentPlanId = 'multi_5' | 'credits_100' | 'credits_200';
+
+export function resolvePaymentPlan(rawPlanId?: unknown): {
+  planId: SupportedPaymentPlanId;
+  amountBdt: number;
+  creditsAmount: number;
+  label: string;
+} {
+  if (rawPlanId === CREDITS_100_PLAN_ID) {
+    return {
+      planId: 'credits_100',
+      amountBdt: CREDITS_100_PRICE_BDT,
+      creditsAmount: CREDITS_100_AMOUNT,
+      label: '100 Visit Credits',
+    };
+  }
+  if (rawPlanId === CREDITS_200_PLAN_ID) {
+    return {
+      planId: 'credits_200',
+      amountBdt: CREDITS_200_PRICE_BDT,
+      creditsAmount: CREDITS_200_AMOUNT,
+      label: '200 Visit Credits',
+    };
+  }
+  if (rawPlanId === undefined || rawPlanId === null || rawPlanId === '' || rawPlanId === MULTI5_PLAN_ID) {
+    return {
+      planId: 'multi_5',
+      amountBdt: MULTI5_PRICE_BDT,
+      creditsAmount: 0,
+      label: 'Multi (5)',
+    };
+  }
+  throw new DomainError('Invalid payment plan selected.');
+}
 
 // NEW: Multi 5 monthly subscription constants
 export const MULTI5_SUBSCRIPTION_DAYS = 30;
@@ -128,6 +170,7 @@ function mapUserWorkspace(row: typeof users.$inferSelect) {
     totalVisits: row.totalVisits,
     successfulVisits: row.successfulVisits,
     visitedToday: row.visitedToday,
+    visitCredits: row.visitCredits ?? 0,
     unlockedShopIds: Array.isArray(row.unlockedShopIds) ? row.unlockedShopIds : [],
     createdAtMs: row.createdAt ? row.createdAt.getTime() : Date.now(),
   };
@@ -157,6 +200,8 @@ function mapLinkRow(row: typeof links.$inferSelect) {
     status,
     cooldownSec: row.cooldownSec,
     targetGeos: Array.isArray(row.targetGeos) ? row.targetGeos : ['US', 'UK', 'UAE', 'AU'],
+    impressionsDelivered: row.impressionsDelivered ?? 0,
+    pendingImpressions: row.pendingImpressions ?? 0,
     reportCount: row.reportCount,
     moderationNote: row.moderationNote ?? undefined,
     moderatedBy: row.moderatedBy ?? undefined,
@@ -215,6 +260,7 @@ export async function bootstrapWorkspace(params: {
         totalVisits: 0,
         successfulVisits: 0,
         visitedToday: 0,
+        visitCredits: 0,
         unlockedShopIds: [],
         followersCount: 0,
         followingCount: 0,
@@ -366,7 +412,7 @@ export async function recordVerifiedVisit(params: {
     const boundedPoints = Math.min(35, Math.max(1, Math.floor(params.points || 10)));
     const now = new Date();
 
-    await db.transaction(async (tx) => {
+    const visitCredits = await db.transaction(async (tx) => {
       const userRows = await tx
         .select()
         .from(users)
@@ -400,26 +446,30 @@ export async function recordVerifiedVisit(params: {
         title: (params.title || 'Smartlink').slice(0, 80) || 'Smartlink',
         description: `Visited ${params.type === 'smartlink' ? 'Smartlink' : 'Website'} by ${
           params.ownerName || 'Member'
-        }`.slice(0, 180),
+        } (+1 Visit Credit)`.slice(0, 180),
         category: (params.category || 'Other').slice(0, 40) || 'Other',
         pointsDelta: nextPoints - u.totalPoints,
         targetId: String(params.linkId || '').slice(0, 128),
         createdAt: now,
       });
 
-      await tx
+      const updatedRows = await tx
         .update(users)
         .set({
           totalPoints: nextPoints,
           totalVisits: nextVisits,
           successfulVisits: nextSuccessful,
           visitedToday: nextToday,
+          visitCredits: sql`LEAST(1000000, ${users.visitCredits} + 1)`,
           updatedAt: now,
         })
-        .where(eq(users.uid, params.uid));
+        .where(eq(users.uid, params.uid))
+        .returning({ visitCredits: users.visitCredits });
+
+      return updatedRows[0]?.visitCredits ?? u.visitCredits + 1;
     });
 
-    return { activityId };
+    return { activityId, visitCredits };
   } catch (error) {
     wrapDbError(error, 'Failed to record verified visit.');
   }
@@ -986,6 +1036,7 @@ export async function recordExternalLinkOpen(params: {
   category: string;
   domain: string;
   url: string;
+  country?: string;
   durationSec?: number;
   cooldownSec?: number;
 }) {
@@ -1006,25 +1057,202 @@ export async function recordExternalLinkOpen(params: {
         ? Math.max(20, Math.min(35, Math.round(params.durationSec)))
         : 25;
     const safeCooldown = clampSafeCooldownSec(params.cooldownSec);
+    const safeCountry =
+      typeof params.country === 'string' && params.country.trim()
+        ? params.country.trim().toUpperCase().slice(0, 10)
+        : null;
     const id = crypto.randomUUID();
+    const now = new Date();
 
-    await db.insert(linkVisits).values({
-      id,
-      uid: params.uid,
-      linkId: params.linkId,
-      linkTitle: safeTitle,
-      linkType: params.linkType === 'website' ? 'website' : 'smartlink',
-      category: safeCategory,
-      domain: safeDomain,
-      url: safeUrl,
-      durationSec: safeDuration,
-      cooldownSec: safeCooldown,
-      createdAt: new Date(),
+    return await db.transaction(async (tx) => {
+      await tx.insert(linkVisits).values({
+        id,
+        uid: params.uid,
+        linkId: params.linkId,
+        linkTitle: safeTitle,
+        linkType: params.linkType === 'website' ? 'website' : 'smartlink',
+        category: safeCategory,
+        domain: safeDomain,
+        url: safeUrl,
+        durationSec: safeDuration,
+        cooldownSec: safeCooldown,
+        createdAt: now,
+      });
+
+      const linkRows = await tx
+        .select({ id: links.id, ownerId: links.ownerId, url: links.url })
+        .from(links)
+        .where(eq(links.id, params.linkId))
+        .limit(1);
+
+      if (linkRows.length === 0 || linkRows[0].ownerId === params.uid) {
+        return {
+          id,
+          impressionStatus: 'skipped' as const,
+          ownerUid: null as string | null,
+        };
+      }
+
+      const targetLink = linkRows[0];
+      const deducted = await tx
+        .update(users)
+        .set({
+          visitCredits: sql`${users.visitCredits} - 1`,
+          updatedAt: now,
+        })
+        .where(and(eq(users.uid, targetLink.ownerId), gt(users.visitCredits, 0)))
+        .returning({ visitCredits: users.visitCredits });
+
+      if (deducted.length > 0) {
+        await tx.insert(linkImpressions).values({
+          id: crypto.randomUUID(),
+          linkId: targetLink.id,
+          ownerUid: targetLink.ownerId,
+          visitorUid: params.uid,
+          targetUrl: targetLink.url || safeUrl,
+          country: safeCountry,
+          status: 'delivered',
+          createdAt: now,
+          deliveredAt: now,
+        });
+
+        await tx
+          .update(links)
+          .set({
+            impressionsDelivered: sql`${links.impressionsDelivered} + 1`,
+            updatedAt: now,
+          })
+          .where(eq(links.id, targetLink.id));
+
+        return {
+          id,
+          impressionStatus: 'delivered' as const,
+          ownerUid: targetLink.ownerId,
+        };
+      }
+
+      await tx.insert(linkImpressions).values({
+        id: crypto.randomUUID(),
+        linkId: targetLink.id,
+        ownerUid: targetLink.ownerId,
+        visitorUid: params.uid,
+        targetUrl: targetLink.url || safeUrl,
+        country: safeCountry,
+        status: 'pending',
+        createdAt: now,
+        deliveredAt: null,
+      });
+
+      await tx
+        .update(links)
+        .set({
+          pendingImpressions: sql`${links.pendingImpressions} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(links.id, targetLink.id));
+
+      return {
+        id,
+        impressionStatus: 'pending' as const,
+        ownerUid: targetLink.ownerId,
+      };
     });
-
-    return { id };
   } catch (error) {
     wrapDbError(error, 'Failed to record link visit.');
+  }
+}
+
+export async function claimPendingImpressionsForOwner(ownerUid: string) {
+  try {
+    const now = new Date();
+    return await db.transaction(async (tx) => {
+      const ownerRows = await tx
+        .select({ visitCredits: users.visitCredits })
+        .from(users)
+        .where(eq(users.uid, ownerUid))
+        .for('update')
+        .limit(1);
+
+      const availableCredits = ownerRows[0]?.visitCredits ?? 0;
+      if (availableCredits <= 0) {
+        return {
+          claimed: [] as Array<{
+            id: string;
+            linkId: string;
+            targetUrl: string;
+            country: string | null;
+          }>,
+          remainingCredits: Math.max(0, availableCredits),
+        };
+      }
+
+      const pendingRows = await tx
+        .select()
+        .from(linkImpressions)
+        .where(
+          and(eq(linkImpressions.ownerUid, ownerUid), eq(linkImpressions.status, 'pending'))
+        )
+        .orderBy(asc(linkImpressions.createdAt))
+        .limit(availableCredits);
+
+      if (pendingRows.length === 0) {
+        return {
+          claimed: [] as Array<{
+            id: string;
+            linkId: string;
+            targetUrl: string;
+            country: string | null;
+          }>,
+          remainingCredits: availableCredits,
+        };
+      }
+
+      const claimedIds = pendingRows.map((row) => row.id);
+      const updatedUserRows = await tx
+        .update(users)
+        .set({
+          visitCredits: sql`GREATEST(0, ${users.visitCredits} - ${pendingRows.length})`,
+          updatedAt: now,
+        })
+        .where(eq(users.uid, ownerUid))
+        .returning({ visitCredits: users.visitCredits });
+
+      await tx
+        .update(linkImpressions)
+        .set({
+          status: 'delivered',
+          deliveredAt: now,
+        })
+        .where(inArray(linkImpressions.id, claimedIds));
+
+      const countByLink = new Map<string, number>();
+      for (const row of pendingRows) {
+        countByLink.set(row.linkId, (countByLink.get(row.linkId) ?? 0) + 1);
+      }
+
+      for (const [linkId, count] of countByLink.entries()) {
+        await tx
+          .update(links)
+          .set({
+            impressionsDelivered: sql`${links.impressionsDelivered} + ${count}`,
+            pendingImpressions: sql`GREATEST(0, ${links.pendingImpressions} - ${count})`,
+            updatedAt: now,
+          })
+          .where(eq(links.id, linkId));
+      }
+
+      return {
+        claimed: pendingRows.map((row) => ({
+          id: row.id,
+          linkId: row.linkId,
+          targetUrl: row.targetUrl,
+          country: row.country ?? null,
+        })),
+        remainingCredits: updatedUserRows[0]?.visitCredits ?? Math.max(0, availableCredits - pendingRows.length),
+      };
+    });
+  } catch (error) {
+    wrapDbError(error, 'Failed to release pending impressions.');
   }
 }
 
@@ -1270,13 +1498,15 @@ export async function resolveReport(params: {
 }
 
 function mapPaymentRow(row: typeof paymentRequests.$inferSelect) {
+  const plan = resolvePaymentPlan(row.planId);
   return {
     id: row.id,
     uid: row.uid,
     userName: row.userName,
     userUsername: row.userUsername,
-    planId: MULTI5_PLAN_ID as 'multi_5',
+    planId: plan.planId,
     amountBdt: row.amountBdt,
+    creditsAmount: plan.creditsAmount > 0 ? plan.creditsAmount : undefined,
     paymentMethod: row.paymentMethod === 'nagad' ? ('nagad' as const) : ('bkash' as const),
     paymentNumber: row.paymentNumber,
     senderNumber: row.senderNumber ?? undefined,
@@ -1385,7 +1615,7 @@ export async function isTransactionIdUsed(txKey: string) {
 
 export async function getMyPaymentsAndEntitlement(uid: string) {
   try {
-    const [reqRows, entRows] = await Promise.all([
+    const [reqRows, entRows, userRows] = await Promise.all([
       db
         .select()
         .from(paymentRequests)
@@ -1397,11 +1627,17 @@ export async function getMyPaymentsAndEntitlement(uid: string) {
         .from(multiEntitlements)
         .where(eq(multiEntitlements.uid, uid))
         .limit(1),
+      db
+        .select({ visitCredits: users.visitCredits })
+        .from(users)
+        .where(eq(users.uid, uid))
+        .limit(1),
     ]);
 
     const ent = entRows[0];
     return {
       requests: reqRows.map(mapPaymentRow),
+      visitCredits: userRows[0]?.visitCredits ?? 0,
       entitlement: ent
         ? {
             uid: ent.uid,
@@ -1431,6 +1667,7 @@ export async function createPaymentRequest(params: {
   uid: string;
   userName: string;
   userUsername: string;
+  planId?: unknown;
   paymentMethod: 'bkash' | 'nagad';
   paymentNumber: string;
   senderNumber?: string;
@@ -1440,14 +1677,15 @@ export async function createPaymentRequest(params: {
   try {
     const id = crypto.randomUUID();
     const now = new Date();
+    const plan = resolvePaymentPlan(params.planId);
 
     await db.insert(paymentRequests).values({
       id,
       uid: params.uid,
       userName: params.userName.trim().slice(0, 50) || 'Member',
       userUsername: params.userUsername.trim().slice(0, 32) || '@member',
-      planId: MULTI5_PLAN_ID,
-      amountBdt: MULTI5_PRICE_BDT,
+      planId: plan.planId,
+      amountBdt: plan.amountBdt,
       paymentMethod: params.paymentMethod === 'nagad' ? 'nagad' : 'bkash',
       paymentNumber: params.paymentNumber.slice(0, 24),
       senderNumber: params.senderNumber ? params.senderNumber.slice(0, 24) : null,
@@ -1495,7 +1733,7 @@ export async function reviewPaymentRequest(params: {
     const cleanNote = (params.adminNote ?? '').trim().slice(0, 240);
     const now = new Date();
 
-    await db.transaction(async (tx) => {
+    return await db.transaction(async (tx) => {
       const rows = await tx
         .select()
         .from(paymentRequests)
@@ -1511,19 +1749,21 @@ export async function reviewPaymentRequest(params: {
         throw new DomainError('Only pending payment requests can be reviewed.');
       }
 
+      const plan = resolvePaymentPlan(paymentReq.planId);
+
       if (params.decision === 'approved') {
         if (!params.verifiedProof) {
           throw new DomainError(
-            'Please verify the Transaction ID and Payment Screenshot before approving Multi (5).'
+            `Please verify the Transaction ID and Payment Screenshot before approving ${plan.label}.`
           );
         }
         if (
           !paymentReq.transactionId ||
           !paymentReq.screenshotUrl ||
-          paymentReq.amountBdt !== MULTI5_PRICE_BDT
+          paymentReq.amountBdt !== plan.amountBdt
         ) {
           throw new DomainError(
-            'Incomplete payment proof: cannot approve without valid 50 BDT proof.'
+            `Incomplete payment proof: cannot approve without valid ${plan.amountBdt} BDT proof.`
           );
         }
       }
@@ -1535,7 +1775,9 @@ export async function reviewPaymentRequest(params: {
           adminNote:
             cleanNote ||
             (params.decision === 'approved'
-              ? 'Payment verified — Multi (5) subscription activated/extended.'
+              ? plan.creditsAmount > 0
+                ? `Payment verified — ${plan.creditsAmount} Visit Credits added to your ID.`
+                : 'Payment verified — Multi (5) subscription activated/extended.'
               : 'Payment proof could not be verified.'),
           reviewedBy: params.adminUid,
           reviewedByEmail: params.adminEmail.slice(0, 120),
@@ -1545,6 +1787,34 @@ export async function reviewPaymentRequest(params: {
         .where(eq(paymentRequests.id, paymentReq.id));
 
       if (params.decision === 'approved') {
+        if (plan.planId === CREDITS_100_PLAN_ID || plan.planId === CREDITS_200_PLAN_ID) {
+          await tx
+            .update(users)
+            .set({
+              visitCredits: sql`LEAST(1000000, ${users.visitCredits} + ${plan.creditsAmount})`,
+              updatedAt: now,
+            })
+            .where(eq(users.uid, paymentReq.uid));
+
+          await tx.insert(activities).values({
+            id: crypto.randomUUID(),
+            uid: paymentReq.uid,
+            type: 'points',
+            title: `Purchased ${plan.creditsAmount} Visit Credits`,
+            description: `Approved ${plan.amountBdt} BDT ${paymentReq.paymentMethod.toUpperCase()} payment (${paymentReq.transactionId})`.slice(0, 180),
+            category: 'Credits',
+            pointsDelta: 0,
+            targetId: paymentReq.id,
+            createdAt: now,
+          });
+
+          return {
+            uid: paymentReq.uid,
+            planId: plan.planId,
+            creditsAdded: plan.creditsAmount,
+          };
+        }
+
         // 🔴 NEW: বর্তমান entitlement চেক করে expiresAt হিসাব করা
         const existingRows = await tx
           .select()
@@ -1605,6 +1875,12 @@ export async function reviewPaymentRequest(params: {
           });
         }
       }
+
+      return {
+        uid: paymentReq.uid,
+        planId: plan.planId,
+        creditsAdded: 0,
+      };
     });
   } catch (error) {
     wrapDbError(error, 'Failed to review payment request.');
@@ -1632,6 +1908,9 @@ export async function revokePaymentAccess(params: {
         throw new DomainError('Payment request not found.', 404);
       }
       const paymentReq = rows[0];
+      if (paymentReq.planId !== MULTI5_PLAN_ID) {
+        throw new DomainError('Only approved Multi (5) requests can be revoked.');
+      }
       if (paymentReq.status !== 'approved') {
         throw new DomainError('Only approved Multi (5) requests can be revoked.');
       }

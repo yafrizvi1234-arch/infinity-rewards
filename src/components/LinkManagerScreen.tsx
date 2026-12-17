@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  Coins,
   Edit3,
   ExternalLink,
   Globe,
@@ -32,8 +33,10 @@ interface LinkManagerScreenProps {
   myLinks: ManagedLink[];
   myLinkVisits: LinkVisitRecord[];
   cooldowns: Record<string, number>;
+  visitCredits?: number;
   nowMs: number;
   onBack: () => void;
+  onOpenBuyCredits?: () => void;
   onSubmitLink: (payload: {
     type: VisitTab;
     title: string;
@@ -77,8 +80,10 @@ export const LinkManagerScreen: React.FC<LinkManagerScreenProps> = ({
   myLinks,
   myLinkVisits,
   cooldowns,
+  visitCredits = 0,
   nowMs,
   onBack,
+  onOpenBuyCredits,
   onSubmitLink,
   onUpdateLink,
   onDeleteLink,
@@ -290,6 +295,24 @@ export const LinkManagerScreen: React.FC<LinkManagerScreenProps> = ({
               Smartlinks publish live immediately · Websites require moderation review
             </p>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="neon-card-cyan flex min-h-[40px] items-center gap-2 rounded-xl px-3.5 py-2 text-xs">
+            <Coins className="h-4 w-4 text-[#00F5FF]" />
+            <span className="text-slate-300">Visit Credits:</span>
+            <span className="font-mono-num font-extrabold text-[#00F5FF]">{visitCredits}</span>
+          </div>
+          {onOpenBuyCredits && (
+            <button
+              type="button"
+              onClick={onOpenBuyCredits}
+              className="neon-btn-emerald flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold"
+            >
+              <Coins className="h-3.5 w-3.5" />
+              <span>Buy Credits</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -679,6 +702,16 @@ export const LinkManagerScreen: React.FC<LinkManagerScreenProps> = ({
                         <p className="mt-1 text-[11px] text-slate-500">
                           Updated {formatDateTime(link.updatedAtMs)}
                         </p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                          <span className="font-mono-num rounded-md border border-[#00FF87]/35 bg-[#00FF87]/10 px-2 py-0.5 font-semibold text-[#00FF87]">
+                            Impressions: {link.impressionsDelivered ?? 0}
+                          </span>
+                          {(link.pendingImpressions ?? 0) > 0 && (
+                            <span className="font-mono-num rounded-md border border-[#FFB800]/35 bg-[#FFB800]/10 px-2 py-0.5 font-semibold text-[#FFD166]">
+                              Pending (needs credit): {link.pendingImpressions}
+                            </span>
+                          )}
+                        </div>
 
                         {link.moderationNote && (
                           <div className="mt-2.5 rounded-xl border border-white/10 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">

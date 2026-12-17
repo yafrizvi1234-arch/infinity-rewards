@@ -69,6 +69,7 @@ export const DEFAULT_APP_STATE: AppPersistedState = {
   followedUserIds: [],
   cooldowns: {},
   demoPoints: 0,
+  visitCredits: 0,
   totalVisits: 0,
   successfulVisits: 0,
   visitedToday: 0,

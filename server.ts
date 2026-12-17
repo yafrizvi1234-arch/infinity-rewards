@@ -831,6 +831,34 @@ async function triggerPythonWorkerVisit(
   }
 }
 
+async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
+  releasedCount: number;
+  remainingCredits: number;
+}> {
+  const { claimed, remainingCredits } = await repo.claimPendingImpressionsForOwner(ownerUid);
+  if (claimed.length > 0) {
+    const concurrency = 3;
+    void (async () => {
+      let index = 0;
+      const workers = Array.from(
+        { length: Math.min(concurrency, claimed.length) },
+        async () => {
+          while (index < claimed.length) {
+            const current = claimed[index++];
+            if (current?.targetUrl && /^https?:\/\//i.test(current.targetUrl)) {
+              await triggerPythonWorkerVisit(current.targetUrl, current.country ?? undefined);
+            }
+          }
+        }
+      );
+      await Promise.all(workers);
+    })().catch((err) => {
+      console.error('[credits] Failed dispatching released pending impressions:', err);
+    });
+  }
+  return { releasedCount: claimed.length, remainingCredits };
+}
+
 export function createApp() {
   const app = express();
   app.disable('x-powered-by');
@@ -953,18 +981,9 @@ export function createApp() {
     }
   });
 
-  // UPDATED: Python Worker + Rainproxy প্রক্সি ভিজিট যোগ করা হলো
+  // UPDATED: +1 Visit Credit per completed visit & auto-release pending impressions when owner gains credit
   app.post('/api/workspace/visit', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const rawTargetUrl = String(
-        req.body?.url || req.body?.targetUrl || req.body?.smartlinkUrl || ''
-      ).trim();
-
-      let proxyVisit: Record<string, unknown> | null = null;
-      if (rawTargetUrl && /^https?:\/\//i.test(rawTargetUrl)) {
-        proxyVisit = await triggerPythonWorkerVisit(rawTargetUrl, req.body?.country);
-      }
-
       const result = await repo.recordVerifiedVisit({
         uid: req.verifiedUser!.uid,
         linkId: String(req.body?.linkId || ''),
@@ -974,9 +993,12 @@ export function createApp() {
         category: String(req.body?.category || 'Other'),
         points: Number(req.body?.points ?? 10),
       });
+      const released = await dispatchReleasedPendingImpressions(req.verifiedUser!.uid);
       res.json({
         ...result,
-        proxyVisit,
+        visitCredits: released.remainingCredits,
+        releasedImpressionsCount: released.releasedCount,
+        proxyVisit: null,
       });
     } catch (error) {
       handleRouteError(res, error, 'Failed to record visit.');
@@ -1140,15 +1162,12 @@ export function createApp() {
     }
   });
 
-  // UPDATED: Python Worker + Rainproxy প্রক্সি ভিজিট যোগ করা হলো
+  // UPDATED: Credit-gated Python Worker + Rainproxy impression delivery (queues if owner has 0 credits)
   app.post('/api/links/visit-open', requireAuth, async (req: AuthRequest, res) => {
     try {
       const targetUrl = String(req.body?.url || '').trim();
-
-      let proxyVisit: Record<string, unknown> | null = null;
-      if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
-        proxyVisit = await triggerPythonWorkerVisit(targetUrl, req.body?.country);
-      }
+      const requestedCountry =
+        typeof req.body?.country === 'string' ? req.body.country : undefined;
 
       const result = await repo.recordExternalLinkOpen({
         uid: req.verifiedUser!.uid,
@@ -1158,11 +1177,25 @@ export function createApp() {
         category: String(req.body?.category || 'Other'),
         domain: String(req.body?.domain || 'example.com'),
         url: targetUrl,
+        country: requestedCountry,
         durationSec:
           typeof req.body?.durationSec === 'number' ? req.body.durationSec : undefined,
         cooldownSec:
           typeof req.body?.cooldownSec === 'number' ? req.body.cooldownSec : undefined,
       });
+
+      let proxyVisit: Record<string, unknown> | null = null;
+      if (result.impressionStatus === 'delivered' && targetUrl && /^https?:\/\//i.test(targetUrl)) {
+        proxyVisit = await triggerPythonWorkerVisit(targetUrl, requestedCountry);
+      } else if (result.impressionStatus === 'pending') {
+        proxyVisit = {
+          ok: true,
+          skipped: true,
+          pendingCredit: true,
+          reason: 'Owner has 0 credits; impression queued until owner has credits.',
+        };
+      }
+
       res.json({
         ...result,
         proxyVisit,
@@ -1297,6 +1330,7 @@ export function createApp() {
         uid: req.verifiedUser!.uid,
         userName: String(req.body?.userName || 'Member'),
         userUsername: String(req.body?.userUsername || '@member'),
+        planId: req.body?.planId,
         paymentMethod,
         paymentNumber: receiverNumber,
         senderNumber: cleanSender || undefined,
@@ -1343,7 +1377,7 @@ export function createApp() {
     async (req: AuthRequest, res) => {
       try {
         const decision = req.body?.decision === 'rejected' ? 'rejected' : 'approved';
-        await repo.reviewPaymentRequest({
+        const reviewResult = await repo.reviewPaymentRequest({
           requestId: String(req.params.id || ''),
           decision,
           adminNote: typeof req.body?.adminNote === 'string' ? req.body.adminNote : undefined,
@@ -1351,7 +1385,12 @@ export function createApp() {
           adminUid: req.verifiedUser!.uid,
           adminEmail: req.verifiedUser!.email,
         });
-        res.json({ ok: true });
+        let releasedImpressionsCount = 0;
+        if (decision === 'approved' && reviewResult && reviewResult.creditsAdded > 0) {
+          const released = await dispatchReleasedPendingImpressions(reviewResult.uid);
+          releasedImpressionsCount = released.releasedCount;
+        }
+        res.json({ ok: true, releasedImpressionsCount });
       } catch (error) {
         handleRouteError(res, error, 'Failed to review payment request.');
       }
@@ -1817,12 +1856,46 @@ async function ensureMultiEntitlementsSchema(): Promise<void> {
   }
 }
 
+async function ensureCreditSystemSchema(): Promise<void> {
+  try {
+    await db.execute(sql`
+      ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS visit_credits INTEGER NOT NULL DEFAULT 0
+    `);
+    await db.execute(sql`
+      ALTER TABLE links
+      ADD COLUMN IF NOT EXISTS impressions_delivered INTEGER NOT NULL DEFAULT 0
+    `);
+    await db.execute(sql`
+      ALTER TABLE links
+      ADD COLUMN IF NOT EXISTS pending_impressions INTEGER NOT NULL DEFAULT 0
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS link_impressions (
+        id TEXT PRIMARY KEY,
+        link_id TEXT NOT NULL,
+        owner_uid TEXT NOT NULL,
+        visitor_uid TEXT NOT NULL,
+        target_url TEXT NOT NULL,
+        country TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        delivered_at TIMESTAMPTZ
+      )
+    `);
+    console.log('[schema] visit_credits & link_impressions migration completed.');
+  } catch (err) {
+    console.error('[schema] Failed to ensure credit system schema:', err);
+  }
+}
+
 async function startServer() {
   const app = createApp();
   const httpServer = http.createServer(app);
 
-  // Run schema migration before accepting requests
+  // Run schema migrations before accepting requests
   await ensureMultiEntitlementsSchema();
+  await ensureCreditSystemSchema();
 
   const isProd = process.env.NODE_ENV === 'production';
 

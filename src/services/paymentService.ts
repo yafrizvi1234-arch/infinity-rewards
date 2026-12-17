@@ -6,6 +6,7 @@ import {
   MultiEntitlementRecord,
   PaymentMethod,
   PaymentNumbersConfig,
+  PaymentPlanId,
   PaymentRequestRecord,
   // NEW: Multi 5 monthly subscription helpers
   MULTI5_SUBSCRIPTION_DAYS,
@@ -38,6 +39,62 @@ export {
 export const MULTI5_PLAN_ID = 'multi_5' as const;
 export const MULTI5_PRICE_BDT = 50;
 export const MULTI5_CONCURRENT_LINKS = 5;
+
+export const CREDIT_PACK_100 = {
+  planId: 'credits_100' as const,
+  creditsAmount: 100,
+  priceBdt: 50,
+  title: '100 Visit Credits',
+  banglaPrice: '৫০ টাকা',
+  subtitle: 'Receive up to 100 real impressions on your links',
+};
+
+export const CREDIT_PACK_200 = {
+  planId: 'credits_200' as const,
+  creditsAmount: 200,
+  priceBdt: 100,
+  title: '200 Visit Credits',
+  banglaPrice: '১০০ টাকা',
+  subtitle: 'Receive up to 200 real impressions on your links',
+};
+
+export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
+  planId: PaymentPlanId;
+  title: string;
+  priceBdt: number;
+  banglaPrice: string;
+  creditsAmount: number;
+  isCreditPack: boolean;
+} {
+  if (planId === 'credits_100') {
+    return {
+      planId: 'credits_100',
+      title: CREDIT_PACK_100.title,
+      priceBdt: CREDIT_PACK_100.priceBdt,
+      banglaPrice: CREDIT_PACK_100.banglaPrice,
+      creditsAmount: CREDIT_PACK_100.creditsAmount,
+      isCreditPack: true,
+    };
+  }
+  if (planId === 'credits_200') {
+    return {
+      planId: 'credits_200',
+      title: CREDIT_PACK_200.title,
+      priceBdt: CREDIT_PACK_200.priceBdt,
+      banglaPrice: CREDIT_PACK_200.banglaPrice,
+      creditsAmount: CREDIT_PACK_200.creditsAmount,
+      isCreditPack: true,
+    };
+  }
+  return {
+    planId: 'multi_5',
+    title: 'Multi (5) Batch Visit Plan',
+    priceBdt: MULTI5_PRICE_BDT,
+    banglaPrice: '৫০ টাকা',
+    creditsAmount: 0,
+    isCreditPack: false,
+  };
+}
 
 const envVars = (import.meta as { env?: Record<string, string | undefined> }).env;
 
@@ -164,6 +221,7 @@ export async function submitMulti5PaymentRequest(params: {
   uid: string;
   userName: string;
   userUsername: string;
+  planId?: PaymentPlanId;
   paymentMethod: PaymentMethod;
   paymentNumber?: string;
   senderNumber?: string;
@@ -202,6 +260,7 @@ export async function submitMulti5PaymentRequest(params: {
     body: {
       userName: params.userName,
       userUsername: params.userUsername,
+      planId: params.planId || MULTI5_PLAN_ID,
       paymentMethod: params.paymentMethod,
       paymentNumber: receiverNumber,
       senderNumber: cleanSender,
@@ -234,7 +293,7 @@ export async function reviewPaymentRequestSecure(params: {
     },
   });
 
-  emitSyncTopics('payments-me', 'admin-overview');
+  emitSyncTopics('payments-me', 'admin-overview', 'links-mine', 'activities');
 }
 
 export async function revokeMulti5PaymentAccessSecure(params: {
@@ -255,7 +314,8 @@ export async function revokeMulti5PaymentAccessSecure(params: {
 export function subscribeMyPaymentRequests(
   _uid: string,
   onUpdate: (requests: PaymentRequestRecord[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  onVisitCredits?: (visitCredits: number) => void
 ): () => void {
   return createPollingSubscription<PaymentRequestRecord[]>(
     'payments-me',
@@ -263,7 +323,11 @@ export function subscribeMyPaymentRequests(
       const res = await apiRequest<{
         requests: PaymentRequestRecord[];
         entitlement: MultiEntitlementRecord | null;
+        visitCredits?: number;
       }>('/api/payments/me');
+      if (onVisitCredits && typeof res.visitCredits === 'number') {
+        onVisitCredits(res.visitCredits);
+      }
       return res.requests || [];
     },
     onUpdate,

@@ -13,8 +13,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CREDIT_PACK_100,
+  CREDIT_PACK_200,
   MULTI5_PRICE_BDT,
   PAYMENT_CHANNELS,
+  getPaymentPlanMeta,
   normalizeAndValidateTransactionId,
 } from '../services/paymentService';
 import { isSupportedImageFile } from '../services/storageService';
@@ -23,12 +26,15 @@ import {
   MultiEntitlementRecord,
   PaymentMethod,
   PaymentNumbersConfig,
+  PaymentPlanId,
   PaymentRequestRecord,
 } from '../types';
 
 interface VisitModalProps {
   reportTarget: ManagedLink | null;
   isProModalOpen: boolean;
+  checkoutPlan?: PaymentPlanId;
+  visitCredits?: number;
   isAdmin?: boolean;
   multiEntitlement: MultiEntitlementRecord | null;
   myPaymentRequests: PaymentRequestRecord[];
@@ -37,6 +43,7 @@ interface VisitModalProps {
   onReportLink: (link: ManagedLink, reason: string) => Promise<void>;
   onCloseProModal: () => void;
   onSubmitMultiPayment: (payload: {
+    planId: PaymentPlanId;
     paymentMethod: PaymentMethod;
     paymentNumber: string;
     senderNumber?: string;
@@ -62,6 +69,8 @@ function formatPaymentTime(ms: number): string {
 export const VisitModal: React.FC<VisitModalProps> = ({
   reportTarget,
   isProModalOpen,
+  checkoutPlan = 'multi_5',
+  visitCredits = 0,
   isAdmin = false,
   multiEntitlement,
   myPaymentRequests,
@@ -78,7 +87,8 @@ export const VisitModal: React.FC<VisitModalProps> = ({
     message: string;
   } | null>(null);
 
-  // Multi (5) Payment Form States
+  // Payment Form States (Multi 5 & Visit Credits)
+  const [selectedPlanId, setSelectedPlanId] = useState<PaymentPlanId>(checkoutPlan);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('bkash');
   const [senderNumber, setSenderNumber] = useState('');
   const [transactionId, setTransactionId] = useState('');
@@ -96,12 +106,14 @@ export const VisitModal: React.FC<VisitModalProps> = ({
   }, [reportTarget?.id]);
 
   useEffect(() => {
-    if (!isProModalOpen) {
+    if (isProModalOpen) {
+      setSelectedPlanId(checkoutPlan);
+    } else {
       setPaymentError(null);
       setPaymentSuccess(null);
       setCopiedNumber(false);
     }
-  }, [isProModalOpen]);
+  }, [isProModalOpen, checkoutPlan]);
 
   useEffect(() => {
     return () => {
@@ -111,9 +123,17 @@ export const VisitModal: React.FC<VisitModalProps> = ({
     };
   }, [screenshotPreviewUrl]);
 
-  const latestPaymentRequest = myPaymentRequests[0] ?? null;
-  const pendingRequest = myPaymentRequests.find((r) => r.status === 'pending') ?? null;
+  const isCreditCheckout = selectedPlanId === 'credits_100' || selectedPlanId === 'credits_200';
+  const planMeta = getPaymentPlanMeta(selectedPlanId);
+  const relevantPaymentRequests = myPaymentRequests.filter((r) =>
+    isCreditCheckout
+      ? r.planId === 'credits_100' || r.planId === 'credits_200'
+      : r.planId === 'multi_5'
+  );
+  const latestPaymentRequest = relevantPaymentRequests[0] ?? null;
+  const pendingRequest = relevantPaymentRequests.find((r) => r.status === 'pending') ?? null;
   const isMultiActive = isAdmin || Boolean(multiEntitlement?.active);
+  const showActiveMultiState = !isCreditCheckout && isMultiActive;
   const selectedChannel = PAYMENT_CHANNELS[paymentMethod];
   const activePaymentNumber =
     paymentMethod === 'nagad' ? paymentConfig.nagadNumber : paymentConfig.bkashNumber;
@@ -172,6 +192,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
     setPaymentSubmitting(true);
     try {
       await onSubmitMultiPayment({
+        planId: selectedPlanId,
         paymentMethod,
         paymentNumber: activePaymentNumber,
         senderNumber: senderNumber.trim() || undefined,
@@ -213,34 +234,46 @@ export const VisitModal: React.FC<VisitModalProps> = ({
             <div className="flex items-center gap-3">
               <div
                 className={`flex h-11 w-11 items-center justify-center rounded-2xl border ${
-                  isMultiActive
+                  showActiveMultiState
                     ? 'border-[#00FF87]/50 bg-[#00FF87]/15 text-[#00FF87]'
                     : 'border-[#B84DFF]/50 bg-[#B84DFF]/15 text-[#C084FC]'
                 }`}
               >
-                {isMultiActive ? <Sparkles className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
+                {showActiveMultiState ? (
+                  <Sparkles className="h-5 w-5" />
+                ) : isCreditCheckout ? (
+                  <CreditCard className="h-5 w-5" />
+                ) : (
+                  <Lock className="h-5 w-5" />
+                )}
               </div>
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="font-display neon-text-spectrum text-lg font-extrabold">
-                    Multi Visit (5)
+                    {isCreditCheckout ? 'Buy Visit Credits' : 'Multi Visit (5)'}
                   </h3>
                   <span
                     className={`rounded border px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${
-                      isMultiActive
+                      showActiveMultiState
                         ? 'border-[#00FF87]/50 bg-[#00FF87]/15 text-[#00FF87]'
                         : 'border-[#FF2E93]/50 bg-[#FF2E93]/15 text-[#FF9AD0]'
                     }`}
                   >
-                    {isMultiActive ? 'ACTIVE' : `${MULTI5_PRICE_BDT} BDT`}
+                    {showActiveMultiState
+                      ? 'ACTIVE'
+                      : isCreditCheckout
+                        ? `${visitCredits} CR`
+                        : `${MULTI5_PRICE_BDT} BDT`}
                   </span>
                 </div>
                 <p className="text-xs text-slate-300">
-                  {isMultiActive
+                  {showActiveMultiState
                     ? 'Verified PRO entitlement active on your account'
                     : pendingRequest
                       ? 'Payment submitted · Awaiting admin approval'
-                      : 'Unlock 5-link batch queue · ৫০ টাকা (One-time)'}
+                      : isCreditCheckout
+                        ? `Current Balance: ${visitCredits} Credits · 1 Credit = 1 Impression`
+                        : 'Unlock 5-link batch queue · ৫০ টাকা (One-time)'}
                 </p>
               </div>
             </div>
@@ -255,7 +288,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
           </div>
 
           {/* STATE 1: Multi (5) Already Approved & Active */}
-          {isMultiActive && (
+          {showActiveMultiState && (
             <div className="mt-5 space-y-4">
               <div className="neon-card-green rounded-2xl p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold text-[#00FF87]">
@@ -310,7 +343,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
           )}
 
           {/* STATE 2: Pending Payment Verification */}
-          {!isMultiActive && pendingRequest && (
+          {!showActiveMultiState && pendingRequest && (
             <div className="mt-5 space-y-4">
               <div className="rounded-2xl border border-amber-400/35 bg-amber-950/25 p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
@@ -318,8 +351,9 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                   <span>Payment Verification Pending</span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                  আপনার ৫০ টাকা পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে।
-                  Approve হওয়ার সাথে সাথে আপনার অ্যাকাউন্টে Multi (5) স্বয়ংক্রিয়ভাবে Active হবে।
+                  {pendingRequest.planId === 'credits_100' || pendingRequest.planId === 'credits_200'
+                    ? `আপনার ${pendingRequest.amountBdt} টাকা (${getPaymentPlanMeta(pendingRequest.planId).title}) পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার আইডিতে ${getPaymentPlanMeta(pendingRequest.planId).creditsAmount} ক্রেডিট যুক্ত হবে।`
+                    : 'আপনার ৫০ টাকা পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার অ্যাকাউন্টে Multi (5) স্বয়ংক্রিয়ভাবে Active হবে।'}
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3 text-xs">
                   <div>
@@ -364,13 +398,13 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 onClick={onCloseProModal}
                 className="flex min-h-[46px] w-full items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-white/10"
               >
-                Close & Continue with Single Visit
+                {isCreditCheckout ? 'Close' : 'Close & Continue with Single Visit'}
               </button>
             </div>
           )}
 
           {/* STATE 3: Payment Instructions + Transaction ID & Screenshot Form */}
-          {!isMultiActive && !pendingRequest && (
+          {!showActiveMultiState && !pendingRequest && (
             <form onSubmit={handleSubmitMultiPaymentForm} className="mt-4 space-y-4">
               {latestPaymentRequest?.status === 'rejected' && (
                 <div className="rounded-2xl border border-rose-400/35 bg-rose-950/30 p-3.5 text-xs">
@@ -384,17 +418,56 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 </div>
               )}
 
+              {/* Credit Pack Switcher */}
+              {isCreditCheckout && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-200">
+                    Select Credit Package
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[CREDIT_PACK_100, CREDIT_PACK_200].map((pack) => {
+                      const active = selectedPlanId === pack.planId;
+                      return (
+                        <button
+                          key={pack.planId}
+                          type="button"
+                          onClick={() => setSelectedPlanId(pack.planId)}
+                          className={`rounded-xl border px-3 py-2.5 text-left transition-all ${
+                            active
+                              ? 'border-[#00FF87]/65 bg-[#00FF87]/15 text-white shadow-[0_0_16px_-4px_rgba(0,255,135,0.45)]'
+                              : 'border-white/12 bg-[#070B20]/75 text-slate-300 hover:border-white/25'
+                          }`}
+                        >
+                          <p className="font-mono-num text-xs font-extrabold text-[#00FF87]">
+                            {pack.creditsAmount} Credits
+                          </p>
+                          <p className="text-[11px] font-semibold text-slate-200">
+                            {pack.banglaPrice} ({pack.priceBdt} BDT)
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Plan Summary */}
               <div className="neon-card-purple flex items-center justify-between rounded-2xl px-4 py-3">
                 <div>
-                  <p className="text-xs font-semibold text-[#E8C5FF]">Multi (5) Batch Visit Plan</p>
+                  <p className="text-xs font-semibold text-[#E8C5FF]">{planMeta.title}</p>
                   <p className="text-[11px] text-slate-300">
-                    Visit 5 smartlinks simultaneously in the compact auto-visit dock
+                    {isCreditCheckout
+                      ? `Receive up to ${planMeta.creditsAmount} impressions on your links`
+                      : 'Visit 5 smartlinks simultaneously in the compact auto-visit dock'}
                   </p>
                 </div>
                 <div className="text-right">
-                  <p className="font-mono-num text-lg font-extrabold text-[#00FF87]">৫০ টাকা</p>
-                  <p className="text-[10px] font-semibold text-[#00F5FF]">50 BDT · One-time</p>
+                  <p className="font-mono-num text-lg font-extrabold text-[#00FF87]">
+                    {planMeta.banglaPrice}
+                  </p>
+                  <p className="text-[10px] font-semibold text-[#00F5FF]">
+                    {planMeta.priceBdt} BDT · {isCreditCheckout ? `${planMeta.creditsAmount} Credits` : 'One-time'}
+                  </p>
                 </div>
               </div>
 
@@ -473,7 +546,9 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                       <span className="font-mono-num mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/10 text-[10px] font-bold text-cyan-300">
                         {idx + 1}
                       </span>
-                      <span className="leading-relaxed">{step}</span>
+                      <span className="leading-relaxed">
+                        {step.replace('৫০ টাকা (50 BDT)', `${planMeta.banglaPrice} (${planMeta.priceBdt} BDT)`)}
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -591,7 +666,9 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 >
                   <Upload className="h-4 w-4" />
                   <span>
-                    {paymentSubmitting ? 'Submitting Proof...' : 'Submit Payment (50 BDT)'}
+                    {paymentSubmitting
+                      ? 'Submitting Proof...'
+                      : `Submit Payment (${planMeta.priceBdt} BDT)`}
                   </span>
                 </button>
               </div>

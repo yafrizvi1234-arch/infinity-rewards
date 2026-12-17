@@ -24,6 +24,7 @@ export const users = pgTable('users', {
   totalVisits: integer('total_visits').notNull().default(0),
   successfulVisits: integer('successful_visits').notNull().default(0),
   visitedToday: integer('visited_today').notNull().default(0),
+  visitCredits: integer('visit_credits').notNull().default(0),
   unlockedShopIds: jsonb('unlocked_shop_ids').$type<string[]>().notNull().default([]),
   followersCount: integer('followers_count').notNull().default(0),
   followingCount: integer('following_count').notNull().default(0),
@@ -80,6 +81,8 @@ export const links = pgTable('links', {
     .notNull()
     .default(['US', 'UK', 'UAE', 'AU']),
   reportCount: integer('report_count').notNull().default(0),
+  impressionsDelivered: integer('impressions_delivered').notNull().default(0),
+  pendingImpressions: integer('pending_impressions').notNull().default(0),
   moderationNote: text('moderation_note'),
   moderatedBy: text('moderated_by'),
   moderatedAt: timestamp('moderated_at', { withTimezone: true }),
@@ -99,6 +102,18 @@ export const linkVisits = pgTable('link_visits', {
   durationSec: integer('duration_sec').notNull().default(25),
   cooldownSec: integer('cooldown_sec').notNull().default(64800),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const linkImpressions = pgTable('link_impressions', {
+  id: text('id').primaryKey(),
+  linkId: text('link_id').notNull(),
+  ownerUid: text('owner_uid').notNull(),
+  visitorUid: text('visitor_uid').notNull(),
+  targetUrl: text('target_url').notNull(),
+  country: text('country'),
+  status: text('status').notNull().default('pending'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }),
 });
 
 export const linkReports = pgTable('link_reports', {

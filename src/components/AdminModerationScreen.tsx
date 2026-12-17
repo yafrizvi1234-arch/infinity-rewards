@@ -595,10 +595,10 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="font-display text-sm font-bold text-white">
-                    bKash &amp; Nagad Payment Numbers (Multi 5 · 50 BDT)
+                    bKash &amp; Nagad Payment Numbers (Multi 5 &amp; Credits)
                   </h3>
                   <p className="text-xs text-slate-300">
-                    Update the Personal numbers shown to users during 50 BDT Multi (5) checkout
+                    Update the Personal numbers shown to users during Multi (5) and Visit Credit checkout
                   </p>
                 </div>
                 {paymentConfig.updatedAtMs && (
@@ -693,6 +693,15 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                       : 'border-amber-400/30 bg-amber-500/15 text-amber-200';
                 const isVerifiedChecked = Boolean(verifiedChecksById[req.id]);
 
+                const isCreditReq =
+                  req.planId === 'credits_100' || req.planId === 'credits_200';
+                const planLabel =
+                  req.planId === 'credits_100'
+                    ? '100 Credits'
+                    : req.planId === 'credits_200'
+                      ? '200 Credits'
+                      : 'Multi 5';
+
                 return (
                   <div
                     key={req.id}
@@ -709,7 +718,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                           <span className="flex items-center gap-1 rounded-md border border-cyan-400/25 bg-cyan-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase text-cyan-200">
                             <CreditCard className="h-3 w-3" />
                             <span>
-                              {req.paymentMethod} · {req.amountBdt} BDT (Multi 5)
+                              {req.paymentMethod} · {req.amountBdt} BDT ({planLabel})
                             </span>
                           </span>
                           <span className="font-mono-num rounded-md border border-purple-400/30 bg-purple-500/15 px-2 py-0.5 text-[11px] font-bold text-purple-200">
@@ -783,7 +792,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                             className="h-4 w-4 rounded border-white/25 bg-slate-950 accent-cyan-400"
                           />
                           <span>
-                            I verified Transaction ID (<span className="font-mono-num text-cyan-300">{req.transactionId}</span>) &amp; Screenshot (50 BDT received)
+                            I verified Transaction ID (<span className="font-mono-num text-cyan-300">{req.transactionId}</span>) &amp; Screenshot ({req.amountBdt} BDT received)
                           </span>
                         </label>
 
@@ -809,7 +818,11 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
                               <span>
-                                {busyId === req.id ? 'Activating...' : 'Approve & Activate Multi (5)'}
+                                {busyId === req.id
+                                  ? 'Approving...'
+                                  : isCreditReq
+                                    ? `Approve & Add ${planLabel}`
+                                    : 'Approve & Activate Multi (5)'}
                               </span>
                             </button>
                             <button
@@ -829,7 +842,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                         {req.adminNote && (
                           <p className="text-xs text-slate-400">Admin Note: {req.adminNote}</p>
                         )}
-                        {req.status === 'approved' && (
+                        {req.status === 'approved' && !isCreditReq && (
                           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                             <input
                               type="text"

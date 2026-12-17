@@ -16,14 +16,16 @@ export type LinkStatus = 'pending' | 'approved' | 'rejected';
 
 export type PaymentMethod = 'bkash' | 'nagad';
 export type PaymentStatus = 'pending' | 'approved' | 'rejected';
+export type PaymentPlanId = 'multi_5' | 'credits_100' | 'credits_200';
 
 export interface PaymentRequestRecord {
   id: string;
   uid: string;
   userName: string;
   userUsername: string;
-  planId: 'multi_5';
+  planId: PaymentPlanId;
   amountBdt: number;
+  creditsAmount?: number;
   paymentMethod: PaymentMethod;
   paymentNumber: string;
   senderNumber?: string;
@@ -285,6 +287,8 @@ export interface ManagedLink {
   status: LinkStatus;
   cooldownSec: number;
   targetGeos?: string[];
+  impressionsDelivered?: number;
+  pendingImpressions?: number;
   reportCount: number;
   moderationNote?: string;
   moderatedBy?: string;
@@ -459,6 +463,7 @@ export interface AppPersistedState {
   followedUserIds: string[];
   cooldowns: Record<string, number>; // linkId -> epoch ms when cooldown ends
   demoPoints: number;
+  visitCredits: number;
   totalVisits: number;
   successfulVisits: number;
   visitedToday: number;

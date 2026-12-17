@@ -93,6 +93,7 @@ import {
   MultiEntitlementRecord,
   PaymentMethod,
   PaymentNumbersConfig,
+  PaymentPlanId,
   PaymentRequestRecord,
   PublicProfile,
   ShopRewardItem,
@@ -295,6 +296,11 @@ export default function App() {
     nonce: number;
   } | null>(null);
   const [isProModalOpen, setIsProModalOpen] = useState(false);
+  const [proModalPlan, setProModalPlan] = useState<PaymentPlanId>('multi_5');
+  const openCheckoutModal = useCallback((plan: PaymentPlanId = 'multi_5') => {
+    setProModalPlan(plan);
+    setIsProModalOpen(true);
+  }, []);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
@@ -313,6 +319,7 @@ export default function App() {
   const autoEnabledMultiRef = useRef(false);
   const latestWorkspaceRef = useRef({
     demoPoints: state.demoPoints,
+    visitCredits: state.visitCredits,
     totalVisits: state.totalVisits,
     successfulVisits: state.successfulVisits,
     visitedToday: state.visitedToday,
@@ -322,6 +329,7 @@ export default function App() {
   });
   latestWorkspaceRef.current = {
     demoPoints: state.demoPoints,
+    visitCredits: state.visitCredits,
     totalVisits: state.totalVisits,
     successfulVisits: state.successfulVisits,
     visitedToday: state.visitedToday,
@@ -427,6 +435,7 @@ export default function App() {
         setReportTarget(null);
         setAutoVisitSession(null);
         setIsProModalOpen(false);
+        setProModalPlan('multi_5');
         return;
       }
 
@@ -514,6 +523,7 @@ export default function App() {
         setState((prev) => ({
           ...prev,
           demoPoints: remote.totalPoints,
+          visitCredits: remote.visitCredits ?? 0,
           totalVisits: remote.totalVisits,
           successfulVisits: remote.successfulVisits,
           visitedToday: remote.visitedToday,
@@ -608,7 +618,14 @@ export default function App() {
       (requests) => {
         if (!cancelled) setMyPaymentRequests(requests);
       },
-      handleListenerError
+      handleListenerError,
+      (credits) => {
+        if (!cancelled) {
+          setState((prev) =>
+            prev.visitCredits === credits ? prev : { ...prev, visitCredits: credits }
+          );
+        }
+      }
     );
 
     const unsubPaymentConfig = subscribePaymentNumbersConfig((cfg) => {
@@ -974,7 +991,7 @@ export default function App() {
         .then(async () => {
           const snapshot = latestWorkspaceRef.current;
           try {
-            await recordVerifiedVisit({
+            const visitResult = await recordVerifiedVisit({
               uid: authUser.uid,
               link: {
                 id: item.id,
@@ -996,9 +1013,14 @@ export default function App() {
               currentSuccessfulVisits: snapshot.successfulVisits,
               currentVisitedToday: snapshot.visitedToday,
             });
+            const resolvedCredits =
+              typeof visitResult.visitCredits === 'number'
+                ? visitResult.visitCredits
+                : snapshot.visitCredits + 1;
             latestWorkspaceRef.current = {
               ...snapshot,
               demoPoints: snapshot.demoPoints + 10,
+              visitCredits: resolvedCredits,
               totalVisits: snapshot.totalVisits + 1,
               successfulVisits: snapshot.successfulVisits + 1,
               visitedToday: snapshot.visitedToday + 1,
@@ -1006,6 +1028,10 @@ export default function App() {
             setState((prev) => ({
               ...prev,
               demoPoints: prev.demoPoints + 10,
+              visitCredits:
+                typeof visitResult.visitCredits === 'number'
+                  ? visitResult.visitCredits
+                  : prev.visitCredits + 1,
               totalVisits: prev.totalVisits + 1,
               successfulVisits: prev.successfulVisits + 1,
               visitedToday: prev.visitedToday + 1,
@@ -1146,6 +1172,7 @@ export default function App() {
   };
 
   const handleSubmitMultiPayment = async (payload: {
+    planId: PaymentPlanId;
     paymentMethod: PaymentMethod;
     paymentNumber: string;
     senderNumber?: string;
@@ -1157,13 +1184,20 @@ export default function App() {
       uid: authUser.uid,
       userName: state.profile.displayName,
       userUsername: `@${state.profile.username}`,
+      planId: payload.planId,
       paymentMethod: payload.paymentMethod,
       paymentNumber: payload.paymentNumber,
       senderNumber: payload.senderNumber,
       transactionId: payload.transactionId,
       screenshotFile: payload.screenshotFile,
     });
-    setToastMessage('Multi (5) payment request submitted for admin approval');
+    if (payload.planId === 'credits_100') {
+      setToastMessage('100 Credits (50 BDT) payment request submitted for admin approval');
+    } else if (payload.planId === 'credits_200') {
+      setToastMessage('200 Credits (100 BDT) payment request submitted for admin approval');
+    } else {
+      setToastMessage('Multi (5) payment request submitted for admin approval');
+    }
   };
 
   const handleReviewPaymentRequest = async (
@@ -1179,11 +1213,17 @@ export default function App() {
       adminNote,
       verifiedProof,
     });
-    setToastMessage(
-      decision === 'approved'
-        ? `Multi (5) approved & activated for ${request.userName}`
-        : `Rejected payment request ${request.transactionId}`
-    );
+    if (decision === 'approved') {
+      if (request.planId === 'credits_100' || request.planId === 'credits_200') {
+        const creditsAdded =
+          request.creditsAmount ?? (request.planId === 'credits_200' ? 200 : 100);
+        setToastMessage(`Approved & added ${creditsAdded} credits for ${request.userName}`);
+      } else {
+        setToastMessage(`Multi (5) approved & activated for ${request.userName}`);
+      }
+    } else {
+      setToastMessage(`Rejected payment request ${request.transactionId}`);
+    }
   };
 
   const handleRevokeMultiPayment = async (
@@ -1878,7 +1918,17 @@ export default function App() {
   );
 
   const hasPendingMultiPayment = useMemo(
-    () => myPaymentRequests.some((req) => req.status === 'pending'),
+    () => myPaymentRequests.some((req) => req.status === 'pending' && req.planId === 'multi_5'),
+    [myPaymentRequests]
+  );
+
+  const hasPendingCreditPayment = useMemo(
+    () =>
+      myPaymentRequests.some(
+        (req) =>
+          req.status === 'pending' &&
+          (req.planId === 'credits_100' || req.planId === 'credits_200')
+      ),
     [myPaymentRequests]
   );
 
@@ -2031,6 +2081,7 @@ export default function App() {
                   currentUid={authUser.uid}
                   visitorGeoCode={visitorGeoCode}
                   demoPoints={state.demoPoints}
+                  visitCredits={state.visitCredits}
                   totalVisits={state.totalVisits}
                   visitedToday={state.visitedToday}
                   activeCooldownCount={activeCooldownCount}
@@ -2083,12 +2134,13 @@ export default function App() {
                   }
                   onChangeVisitMode={(mode) => {
                     if (mode === 'multi' && !isMulti5Active) {
-                      setIsProModalOpen(true);
+                      openCheckoutModal('multi_5');
                       return;
                     }
                     setVisitMode(mode);
                   }}
-                  onOpenProLocked={() => setIsProModalOpen(true)}
+                  onOpenProLocked={() => openCheckoutModal('multi_5')}
+                  onOpenBuyCredits={() => openCheckoutModal('credits_100')}
                   onStartAutoVisit={(startId, preferredBatchIds) =>
                     setAutoVisitSession((prev) => ({
                       active: true,
@@ -2146,8 +2198,10 @@ export default function App() {
                   myLinks={mySubmittedLinks}
                   myLinkVisits={myLinkVisits}
                   cooldowns={state.cooldowns}
+                  visitCredits={state.visitCredits}
                   nowMs={nowMs}
                   onBack={() => navigateTo('home')}
+                  onOpenBuyCredits={() => openCheckoutModal('credits_100')}
                   onSubmitLink={handleSubmitLink}
                   onUpdateLink={handleUpdateLink}
                   onDeleteLink={handleDeleteOwnLink}
@@ -2187,13 +2241,16 @@ export default function App() {
               {state.activeScreen === 'shop' && (
                 <ShopScreen
                   demoPoints={state.demoPoints}
+                  visitCredits={state.visitCredits}
                   unlockedShopIds={state.unlockedShopIds}
                   activeAccent={state.profile.activeAccent}
                   isMulti5Active={isMulti5Active}
                   hasPendingMultiPayment={hasPendingMultiPayment}
+                  hasPendingCreditPayment={hasPendingCreditPayment}
                   onUnlockShopItem={handleUnlockShopItem}
                   onApplyAccent={handleApplyAccent}
-                  onOpenProLocked={() => setIsProModalOpen(true)}
+                  onOpenProLocked={() => openCheckoutModal('multi_5')}
+                  onOpenBuyCredits={(planId) => openCheckoutModal(planId)}
                 />
               )}
 
@@ -2216,7 +2273,7 @@ export default function App() {
                   onDeletePersonalSmartlink={handleDeletePersonalSmartlink}
                   onPublishToCommunity={handlePublishSmartlinkToCommunity}
                   onRefreshBackendStatus={refreshAdsterraBackendStatus}
-                  onOpenProModal={() => setIsProModalOpen(true)}
+                  onOpenProModal={() => openCheckoutModal('multi_5')}
                 />
               )}
 
@@ -2314,19 +2371,21 @@ export default function App() {
         visitorGeoCode={visitorGeoCode}
         onChangeVisitMode={(mode) => {
           if (mode === 'multi' && !isMulti5Active) {
-            setIsProModalOpen(true);
+            openCheckoutModal('multi_5');
             return;
           }
           setVisitMode(mode);
         }}
         onCompleteLinkVisit={handleCompleteAutoVisit}
-        onOpenProLocked={() => setIsProModalOpen(true)}
+        onOpenProLocked={() => openCheckoutModal('multi_5')}
         onClose={() => setAutoVisitSession(null)}
       />
 
       <VisitModal
         reportTarget={reportTarget}
         isProModalOpen={isProModalOpen}
+        checkoutPlan={proModalPlan}
+        visitCredits={state.visitCredits}
         isAdmin={isAdmin}
         multiEntitlement={multiEntitlement}
         myPaymentRequests={myPaymentRequests}

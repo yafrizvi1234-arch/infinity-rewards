@@ -25,6 +25,7 @@ export interface FirestoreUserWorkspace {
   totalVisits: number;
   successfulVisits: number;
   visitedToday: number;
+  visitCredits?: number;
   unlockedShopIds: string[];
   createdAtMs: number | null;
 }
@@ -147,8 +148,16 @@ export async function recordVerifiedVisit(params: {
   currentTotalVisits: number;
   currentSuccessfulVisits: number;
   currentVisitedToday: number;
-}): Promise<string> {
-  const result = await apiRequest<{ activityId: string }>('/api/workspace/visit', {
+}): Promise<{
+  activityId: string;
+  visitCredits?: number;
+  releasedImpressionsCount?: number;
+}> {
+  const result = await apiRequest<{
+    activityId: string;
+    visitCredits?: number;
+    releasedImpressionsCount?: number;
+  }>('/api/workspace/visit', {
     method: 'POST',
     body: {
       linkId: params.link.id,
@@ -160,8 +169,8 @@ export async function recordVerifiedVisit(params: {
     },
   });
 
-  emitSyncTopics('activities', 'profiles');
-  return result.activityId;
+  emitSyncTopics('activities', 'profiles', 'links-mine');
+  return result;
 }
 
 export async function unlockShopPerkSecure(params: {

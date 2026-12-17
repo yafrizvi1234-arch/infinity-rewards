@@ -42,6 +42,7 @@ interface HomeDashboardProps {
   currentUid: string;
   visitorGeoCode?: string;
   demoPoints: number;
+  visitCredits?: number;
   totalVisits: number;
   visitedToday: number;
   activeCooldownCount: number;
@@ -77,6 +78,7 @@ interface HomeDashboardProps {
   onChangeVisitTab: (tab: VisitTab) => void;
   onChangeVisitMode: (mode: VisitMode) => void;
   onOpenProLocked: () => void;
+  onOpenBuyCredits?: () => void;
   onStartAutoVisit: (startId?: string, preferredBatchIds?: string[]) => void;
   onReportLink?: (link: ManagedLink) => void;
   onNextQueue: () => void;
@@ -110,6 +112,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   currentUid,
   visitorGeoCode = 'XX',
   demoPoints,
+  visitCredits = 0,
   totalVisits,
   visitedToday,
   activeCooldownCount,
@@ -145,6 +148,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onChangeVisitTab,
   onChangeVisitMode,
   onOpenProLocked,
+  onOpenBuyCredits,
   onStartAutoVisit,
   onReportLink,
   onNextQueue,
@@ -176,7 +180,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     {
       label: 'Visits',
       value: totalVisits.toLocaleString(),
-      sub: `${demoPoints} PTS`,
+      sub: `${demoPoints} PTS · ${visitCredits} CR`,
       icon: Sparkles,
       accent: 'text-[#00F5FF]',
       cardClass: 'neon-card-cyan',
@@ -406,6 +410,17 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <PlusCircle className="h-4 w-4" />
             <span>My Links</span>
           </button>
+
+          {onOpenBuyCredits && (
+            <button
+              type="button"
+              onClick={onOpenBuyCredits}
+              className="flex min-h-[40px] items-center gap-2 rounded-xl border border-[#00FF87]/45 bg-[#00FF87]/12 px-3.5 py-2 text-xs font-semibold text-[#00FF87] shadow-[0_0_16px_-4px_rgba(0,255,135,0.3)] transition-all hover:bg-[#00FF87]/22"
+            >
+              <Coins className="h-4 w-4" />
+              <span className="font-mono-num">Credits ({visitCredits}) · Buy</span>
+            </button>
+          )}
 
           {isAdmin && (
             <button
