@@ -25,6 +25,10 @@ export const users = pgTable('users', {
   successfulVisits: integer('successful_visits').notNull().default(0),
   visitedToday: integer('visited_today').notNull().default(0),
   visitCredits: integer('visit_credits').notNull().default(0),
+  referralCode: text('referral_code').unique(),
+  referredByUid: text('referred_by_uid'),
+  referralCount: integer('referral_count').notNull().default(0),
+  referralCreditsEarned: integer('referral_credits_earned').notNull().default(0),
   unlockedShopIds: jsonb('unlocked_shop_ids').$type<string[]>().notNull().default([]),
   followersCount: integer('followers_count').notNull().default(0),
   followingCount: integer('following_count').notNull().default(0),
@@ -56,6 +60,17 @@ export const activities = pgTable('activities', {
   category: text('category').notNull().default('General'),
   pointsDelta: integer('points_delta').notNull().default(0),
   targetId: text('target_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const referrals = pgTable('referrals', {
+  id: text('id').primaryKey(),
+  referrerUid: text('referrer_uid').notNull(),
+  referredUid: text('referred_uid').notNull().unique(),
+  referredName: text('referred_name').notNull(),
+  referredUsername: text('referred_username').notNull(),
+  referralCode: text('referral_code').notNull(),
+  creditsAwarded: integer('credits_awarded').notNull().default(50),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 });
 

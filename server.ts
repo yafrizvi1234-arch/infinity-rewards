@@ -932,15 +932,47 @@ export function createApp() {
           ? req.body.photoURL
           : (req.user?.picture as string | undefined) ?? null;
 
-      const workspace = await repo.bootstrapWorkspace({
+      const referralCode =
+        typeof req.body?.referralCode === 'string' ? req.body.referralCode : null;
+
+      const { referralAwardedToUid, ...workspace } = await repo.bootstrapWorkspace({
         uid: user.uid,
         email: user.email,
         displayName,
         photoURL,
+        referralCode,
       });
+
+      if (referralAwardedToUid) {
+        await dispatchReleasedPendingImpressions(referralAwardedToUid);
+      }
+
       res.json(workspace);
     } catch (error) {
       handleRouteError(res, error, 'Unable to load workspace.');
+    }
+  });
+
+  app.get('/api/workspace/referrals', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const summary = await repo.getMyReferralSummary(req.verifiedUser!.uid);
+      res.json(summary);
+    } catch (error) {
+      handleRouteError(res, error, 'Failed to load referral stats.');
+    }
+  });
+
+  app.post('/api/workspace/referral/claim', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const code = typeof req.body?.code === 'string' ? req.body.code : '';
+      const result = await repo.claimReferralCode({
+        uid: req.verifiedUser!.uid,
+        code,
+      });
+      await dispatchReleasedPendingImpressions(result.referrerUid);
+      res.json({ ok: true, ...result });
+    } catch (error) {
+      handleRouteError(res, error, 'Failed to apply referral code.');
     }
   });
 
@@ -1863,6 +1895,34 @@ async function ensureCreditSystemSchema(): Promise<void> {
       ADD COLUMN IF NOT EXISTS visit_credits INTEGER NOT NULL DEFAULT 0
     `);
     await db.execute(sql`
+      ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS referral_code TEXT UNIQUE
+    `);
+    await db.execute(sql`
+      ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS referred_by_uid TEXT
+    `);
+    await db.execute(sql`
+      ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS referral_count INTEGER NOT NULL DEFAULT 0
+    `);
+    await db.execute(sql`
+      ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS referral_credits_earned INTEGER NOT NULL DEFAULT 0
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS referrals (
+        id TEXT PRIMARY KEY,
+        referrer_uid TEXT NOT NULL,
+        referred_uid TEXT NOT NULL UNIQUE,
+        referred_name TEXT NOT NULL,
+        referred_username TEXT NOT NULL,
+        referral_code TEXT NOT NULL,
+        credits_awarded INTEGER NOT NULL DEFAULT 50,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await db.execute(sql`
       ALTER TABLE links
       ADD COLUMN IF NOT EXISTS impressions_delivered INTEGER NOT NULL DEFAULT 0
     `);
@@ -1883,7 +1943,7 @@ async function ensureCreditSystemSchema(): Promise<void> {
         delivered_at TIMESTAMPTZ
       )
     `);
-    console.log('[schema] visit_credits & link_impressions migration completed.');
+    console.log('[schema] visit_credits, referrals & link_impressions migration completed.');
   } catch (err) {
     console.error('[schema] Failed to ensure credit system schema:', err);
   }

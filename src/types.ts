@@ -457,6 +457,17 @@ export interface UserProfileData {
   createdAtText?: string;
 }
 
+export interface ReferralRecord {
+  id: string;
+  referrerUid: string;
+  referredUid: string;
+  referredName: string;
+  referredUsername: string;
+  referralCode: string;
+  creditsAwarded: number;
+  createdAtMs: number;
+}
+
 export interface AppPersistedState {
   activeScreen: MainScreen;
   visitTab: VisitTab;
@@ -464,6 +475,10 @@ export interface AppPersistedState {
   cooldowns: Record<string, number>; // linkId -> epoch ms when cooldown ends
   demoPoints: number;
   visitCredits: number;
+  referralCode: string;
+  referredByUid: string | null;
+  referralCount: number;
+  referralCreditsEarned: number;
   totalVisits: number;
   successfulVisits: number;
   visitedToday: number;

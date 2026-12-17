@@ -5,6 +5,7 @@ import {
   ActivityRecord,
   FollowRelation,
   PublicProfile,
+  ReferralRecord,
   UserProfileData,
   VisitLinkItem,
 } from '../types';
@@ -26,8 +27,77 @@ export interface FirestoreUserWorkspace {
   successfulVisits: number;
   visitedToday: number;
   visitCredits?: number;
+  referralCode?: string;
+  referredByUid?: string | null;
+  referralCount?: number;
+  referralCreditsEarned?: number;
   unlockedShopIds: string[];
   createdAtMs: number | null;
+}
+
+export interface ReferralSummaryResponse {
+  referralCode: string;
+  referredByUid: string | null;
+  referralCount: number;
+  referralCreditsEarned: number;
+  visitCredits: number;
+  referrals: ReferralRecord[];
+}
+
+const PENDING_REFERRAL_STORAGE_KEY = 'infinity_rewards_pending_ref_v1';
+
+export function sanitizeReferralInput(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 32);
+}
+
+export function getPendingReferralCode(): string {
+  try {
+    const raw = window.localStorage.getItem(PENDING_REFERRAL_STORAGE_KEY);
+    return raw ? sanitizeReferralInput(raw) : '';
+  } catch {
+    return '';
+  }
+}
+
+export function setPendingReferralCode(raw: string): string {
+  const cleaned = sanitizeReferralInput(raw);
+  try {
+    if (cleaned.length >= 3) {
+      window.localStorage.setItem(PENDING_REFERRAL_STORAGE_KEY, cleaned);
+    } else {
+      window.localStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access issues
+  }
+  return cleaned;
+}
+
+export function clearPendingReferralCode(): void {
+  try {
+    window.localStorage.removeItem(PENDING_REFERRAL_STORAGE_KEY);
+  } catch {
+    // Ignore storage access issues
+  }
+}
+
+export function captureReferralFromUrl(): string {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const refParam = params.get('ref') || params.get('invite') || '';
+    const cleaned = sanitizeReferralInput(refParam);
+    if (cleaned.length >= 3) {
+      setPendingReferralCode(cleaned);
+      return cleaned;
+    }
+  } catch {
+    // Ignore URL parse errors
+  }
+  return getPendingReferralCode();
 }
 
 export function normalizeUsername(raw: string): string {
@@ -56,13 +126,19 @@ export function sanitizeDisplayName(
 }
 
 export async function loadOrCreateUserWorkspace(user: User): Promise<FirestoreUserWorkspace> {
+  const pendingRef = captureReferralFromUrl();
   const data = await apiRequest<FirestoreUserWorkspace>('/api/workspace/bootstrap', {
     method: 'POST',
     body: {
       displayName: user.displayName ?? null,
       photoURL: user.photoURL ?? null,
+      referralCode: pendingRef || undefined,
     },
   });
+
+  if (pendingRef) {
+    clearPendingReferralCode();
+  }
 
   return {
     ...data,
@@ -289,6 +365,43 @@ export function subscribeToUserActivities(
       );
       return res.activities || [];
     },
+    onUpdate,
+    onError,
+    25000
+  );
+}
+
+export async function claimReferralCodeSecure(rawCode: string): Promise<{
+  referrerUid: string;
+  referrerUsername: string;
+  bonusCredits: number;
+}> {
+  const cleaned = sanitizeReferralInput(rawCode);
+  if (cleaned.length < 3) {
+    throw new Error('Please enter a valid referral code.');
+  }
+  const result = await apiRequest<{
+    ok: boolean;
+    referrerUid: string;
+    referrerUsername: string;
+    bonusCredits: number;
+  }>('/api/workspace/referral/claim', {
+    method: 'POST',
+    body: { code: cleaned },
+  });
+  clearPendingReferralCode();
+  emitSyncTopics('referrals', 'profiles', 'activities', 'links-mine');
+  return result;
+}
+
+export function subscribeToMyReferrals(
+  _uid: string,
+  onUpdate: (summary: ReferralSummaryResponse) => void,
+  onError?: (err: Error) => void
+): () => void {
+  return createPollingSubscription<ReferralSummaryResponse>(
+    'referrals',
+    async () => apiRequest<ReferralSummaryResponse>('/api/workspace/referrals'),
     onUpdate,
     onError,
     25000

@@ -9,8 +9,10 @@ import {
   Check,
   CheckCircle2,
   Coins,
+  Copy,
   Edit3,
   Eye,
+  Gift,
   History,
   Loader2,
   LogOut,
@@ -31,6 +33,7 @@ import {
   ActivityRecord,
   FollowRelation,
   PublicProfile,
+  ReferralRecord,
   UserProfileData,
 } from '../types';
 import { Avatar } from './Avatar';
@@ -50,6 +53,12 @@ interface ProfileScreenProps {
   unlockedShopIds: string[];
   userEmail: string | null;
   accountCreatedAtMs: number | null;
+  referralCode?: string;
+  referredByUid?: string | null;
+  referralCount?: number;
+  referralCreditsEarned?: number;
+  referralsList?: ReferralRecord[];
+  onClaimReferralCode?: (code: string) => Promise<void>;
   onBack: () => void;
   onSaveProfile: (updates: {
     displayName: string;
@@ -114,6 +123,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   unlockedShopIds,
   userEmail,
   accountCreatedAtMs,
+  referralCode = '',
+  referredByUid = null,
+  referralCount = 0,
+  referralCreditsEarned = 0,
+  referralsList = [],
+  onClaimReferralCode,
   onBack,
   onSaveProfile,
   onAvatarUploadToast,
@@ -139,8 +154,49 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [socialTab, setSocialTab] = useState<SocialTab>('following');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [pendingFollowId, setPendingFollowId] = useState<string | null>(null);
+  const [copiedRefField, setCopiedRefField] = useState<'link' | 'code' | null>(null);
+  const [claimCodeInput, setClaimCodeInput] = useState('');
+  const [isClaimingRef, setIsClaimingRef] = useState(false);
+  const [claimRefError, setClaimRefError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const effectiveReferralCode = referralCode || profile.username;
+  const referralShareLink = useMemo(() => {
+    if (typeof window === 'undefined' || !effectiveReferralCode) return '';
+    return `${window.location.origin}${window.location.pathname}?ref=${encodeURIComponent(effectiveReferralCode)}`;
+  }, [effectiveReferralCode]);
+
+  const handleCopyReferral = async (kind: 'link' | 'code', text: string) => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedRefField(kind);
+      window.setTimeout(() => setCopiedRefField(null), 2000);
+    } catch {
+      onAvatarUploadToast('Copy failed — please select and copy manually.');
+    }
+  };
+
+  const handleClaimSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onClaimReferralCode || isClaimingRef) return;
+    const cleaned = claimCodeInput.trim();
+    if (cleaned.length < 3) {
+      setClaimRefError('Enter a valid referral code.');
+      return;
+    }
+    setClaimRefError(null);
+    setIsClaimingRef(true);
+    try {
+      await onClaimReferralCode(cleaned);
+      setClaimCodeInput('');
+    } catch (err) {
+      setClaimRefError(err instanceof Error ? err.message : 'Could not apply referral code.');
+    } finally {
+      setIsClaimingRef(false);
+    }
+  };
 
   useEffect(() => {
     if (!isEditing) {
@@ -587,6 +643,152 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             );
           })}
         </div>
+      </section>
+
+      {/* Referral System (+50 Credits per Verified Invite) */}
+      <section aria-label="Refer and earn credits" className="neon-prism-panel rounded-3xl p-5 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[#00FF87]/40 bg-[#00FF87]/15 text-[#00FF87]">
+              <Gift className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-base font-bold text-white">
+                Refer &amp; Earn (+50 Credits per Invite)
+              </h2>
+              <p className="text-xs text-slate-300">
+                Share your referral link or code. When a friend verifies &amp; joins, you receive +50 Visit Credits automatically.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <span className="font-mono-num rounded-xl border border-[#00F5FF]/35 bg-[#00F5FF]/12 px-3 py-1.5 font-bold text-[#00F5FF]">
+              {referralCount} Referred
+            </span>
+            <span className="font-mono-num rounded-xl border border-[#00FF87]/35 bg-[#00FF87]/12 px-3 py-1.5 font-bold text-[#00FF87]">
+              +{referralCreditsEarned} CR Earned
+            </span>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-12">
+          <div className="rounded-2xl border border-white/10 bg-[#070B20]/75 p-3.5 lg:col-span-7">
+            <p className="text-[11px] font-semibold text-slate-400">Your Referral Link</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-xl border border-white/10 bg-[#040713] px-3 py-2 text-xs text-[#67E8F9]">
+                {referralShareLink || 'Loading...'}
+              </code>
+              <button
+                type="button"
+                disabled={!referralShareLink}
+                onClick={() => handleCopyReferral('link', referralShareLink)}
+                className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#00F5FF]/45 bg-[#00F5FF]/15 px-3 py-1.5 text-xs font-semibold text-[#00F5FF] hover:bg-[#00F5FF]/25 disabled:opacity-50"
+              >
+                {copiedRefField === 'link' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Copy Link</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-[#070B20]/75 p-3.5 lg:col-span-5">
+            <p className="text-[11px] font-semibold text-slate-400">Your Referral Code</p>
+            <div className="mt-1.5 flex items-center justify-between gap-2">
+              <span className="font-mono-num rounded-xl border border-[#00FF87]/35 bg-[#00FF87]/10 px-3 py-1.5 text-sm font-extrabold tracking-wider text-[#00FF87]">
+                {effectiveReferralCode || '---'}
+              </span>
+              <button
+                type="button"
+                disabled={!effectiveReferralCode}
+                onClick={() => handleCopyReferral('code', effectiveReferralCode)}
+                className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#00FF87]/40 bg-[#00FF87]/14 px-3 py-1.5 text-xs font-semibold text-[#00FF87] hover:bg-[#00FF87]/24 disabled:opacity-50"
+              >
+                {copiedRefField === 'code' ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Copy Code</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {onClaimReferralCode && (
+          <div className="mt-3 rounded-2xl border border-white/10 bg-[#070B20]/65 p-3.5">
+            {referredByUid ? (
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#00FF87]">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>Your account is linked to a referrer (+50 Visit Credits awarded).</span>
+              </div>
+            ) : (
+              <form onSubmit={handleClaimSubmit} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <span className="text-xs font-medium text-slate-300">
+                  Invited by someone? Enter their Referral Code:
+                </span>
+                <div className="flex flex-1 items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={claimCodeInput}
+                    onChange={(e) => setClaimCodeInput(e.target.value)}
+                    placeholder="e.g. INF7A9K2"
+                    className="min-h-[38px] flex-1 rounded-xl border border-white/15 bg-[#040713] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-[#00FF87] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isClaimingRef || claimCodeInput.trim().length < 3}
+                    className="neon-btn-primary flex min-h-[38px] items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-bold disabled:opacity-50"
+                  >
+                    {isClaimingRef ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                    <span>Apply Code</span>
+                  </button>
+                </div>
+              </form>
+            )}
+            {claimRefError && (
+              <p className="mt-1.5 text-xs text-rose-300">{claimRefError}</p>
+            )}
+          </div>
+        )}
+
+        {referralsList.length > 0 && (
+          <div className="mt-3 space-y-2">
+            <p className="text-xs font-semibold text-slate-300">Recent Referred Members</p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {referralsList.slice(0, 6).map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#070B20]/70 px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-semibold text-white">{item.referredName}</p>
+                    <p className="truncate text-[11px] text-slate-400">
+                      {item.referredUsername} · {formatDateTime(item.createdAtMs)}
+                    </p>
+                  </div>
+                  <span className="font-mono-num shrink-0 font-bold text-[#00FF87]">
+                    +{item.creditsAwarded} CR
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 3. Follow System & 4. Activity History */}

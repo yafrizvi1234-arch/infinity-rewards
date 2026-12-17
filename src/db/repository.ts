@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, asc, desc, eq, gt, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { computeUrlKey, validateAndNormalizeUrl } from '../utils/urlValidator.ts';
 import { db } from './index.ts';
 import {
@@ -15,6 +15,7 @@ import {
   multiEntitlements,
   paymentConfig,
   paymentRequests,
+  referrals,
   users,
   userSmartlinks,
 } from './schema.ts';
@@ -39,6 +40,7 @@ export const CREDITS_100_AMOUNT = 100;
 export const CREDITS_200_PLAN_ID = 'credits_200';
 export const CREDITS_200_PRICE_BDT = 100;
 export const CREDITS_200_AMOUNT = 200;
+export const REFERRAL_BONUS_CREDITS = 50;
 
 export type SupportedPaymentPlanId = 'multi_5' | 'credits_100' | 'credits_200';
 
@@ -158,6 +160,47 @@ function wrapDbError(error: unknown, fallbackMessage: string): never {
   throw new Error(fallbackMessage, { cause: error });
 }
 
+function buildReferralCodeCandidate(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    suffix += alphabet[crypto.randomInt(0, alphabet.length)];
+  }
+  return `INF${suffix}`;
+}
+
+async function ensureUserReferralCode(
+  row: typeof users.$inferSelect
+): Promise<string> {
+  if (row.referralCode && row.referralCode.trim().length >= 4) {
+    return row.referralCode.trim().toUpperCase();
+  }
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const candidate = buildReferralCodeCandidate();
+    try {
+      const updated = await db
+        .update(users)
+        .set({ referralCode: candidate })
+        .where(and(eq(users.uid, row.uid), isNull(users.referralCode)))
+        .returning({ referralCode: users.referralCode });
+      if (updated[0]?.referralCode) {
+        return updated[0].referralCode;
+      }
+      const refetched = await db
+        .select({ referralCode: users.referralCode })
+        .from(users)
+        .where(eq(users.uid, row.uid))
+        .limit(1);
+      if (refetched[0]?.referralCode) {
+        return refetched[0].referralCode;
+      }
+    } catch {
+      // Retry with new code on unique collision
+    }
+  }
+  return buildReferralCodeCandidate();
+}
+
 function mapUserWorkspace(row: typeof users.$inferSelect) {
   return {
     uid: row.uid,
@@ -171,6 +214,10 @@ function mapUserWorkspace(row: typeof users.$inferSelect) {
     successfulVisits: row.successfulVisits,
     visitedToday: row.visitedToday,
     visitCredits: row.visitCredits ?? 0,
+    referralCode: row.referralCode ?? '',
+    referredByUid: row.referredByUid ?? null,
+    referralCount: row.referralCount ?? 0,
+    referralCreditsEarned: row.referralCreditsEarned ?? 0,
     unlockedShopIds: Array.isArray(row.unlockedShopIds) ? row.unlockedShopIds : [],
     createdAtMs: row.createdAt ? row.createdAt.getTime() : Date.now(),
   };
@@ -211,11 +258,136 @@ function mapLinkRow(row: typeof links.$inferSelect) {
   };
 }
 
+type DbTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+async function applyReferralInTx(
+  tx: DbTx,
+  params: {
+    referredUser: typeof users.$inferSelect;
+    rawCode: string;
+    now: Date;
+  }
+) {
+  const cleaned = String(params.rawCode || '')
+    .trim()
+    .replace(/^@+/, '')
+    .slice(0, 32);
+
+  if (cleaned.length < 3) {
+    throw new DomainError('Please enter a valid referral code.');
+  }
+
+  const upperCode = cleaned.toUpperCase();
+  const lowerCode = cleaned.toLowerCase();
+
+  let referrerRows = await tx
+    .select()
+    .from(users)
+    .where(eq(users.referralCode, upperCode))
+    .limit(1);
+
+  if (referrerRows.length === 0) {
+    referrerRows = await tx
+      .select()
+      .from(users)
+      .where(eq(users.username, lowerCode))
+      .limit(1);
+  }
+
+  if (referrerRows.length === 0) {
+    throw new DomainError('Referral code was not found. Please check and try again.', 404);
+  }
+
+  const referrer = referrerRows[0];
+
+  if (referrer.uid === params.referredUser.uid) {
+    throw new DomainError('You cannot use your own referral code.');
+  }
+  if (
+    referrer.email &&
+    params.referredUser.email &&
+    referrer.email.trim().toLowerCase() === params.referredUser.email.trim().toLowerCase()
+  ) {
+    throw new DomainError('You cannot refer your own email address.');
+  }
+  if (referrer.referredByUid === params.referredUser.uid) {
+    throw new DomainError('Mutual referral loops are not permitted.');
+  }
+
+  const claimedRows = await tx
+    .update(users)
+    .set({
+      referredByUid: referrer.uid,
+      updatedAt: params.now,
+    })
+    .where(and(eq(users.uid, params.referredUser.uid), isNull(users.referredByUid)))
+    .returning({ uid: users.uid });
+
+  if (claimedRows.length === 0) {
+    throw new DomainError('A referral has already been claimed on this account.', 409);
+  }
+
+  const usedCode = (referrer.referralCode || upperCode).slice(0, 32);
+
+  await tx.insert(referrals).values({
+    id: crypto.randomUUID(),
+    referrerUid: referrer.uid,
+    referredUid: params.referredUser.uid,
+    referredName: params.referredUser.displayName.slice(0, 50) || 'Member',
+    referredUsername: `@${params.referredUser.username}`.slice(0, 32),
+    referralCode: usedCode,
+    creditsAwarded: REFERRAL_BONUS_CREDITS,
+    createdAt: params.now,
+  });
+
+  await tx
+    .update(users)
+    .set({
+      visitCredits: sql`LEAST(1000000, ${users.visitCredits} + ${REFERRAL_BONUS_CREDITS})`,
+      referralCount: sql`LEAST(1000000, ${users.referralCount} + 1)`,
+      referralCreditsEarned: sql`LEAST(1000000, ${users.referralCreditsEarned} + ${REFERRAL_BONUS_CREDITS})`,
+      updatedAt: params.now,
+    })
+    .where(eq(users.uid, referrer.uid));
+
+  await tx.insert(activities).values([
+    {
+      id: crypto.randomUUID(),
+      uid: referrer.uid,
+      type: 'points',
+      title: `Referral Bonus (+${REFERRAL_BONUS_CREDITS} Credits)`,
+      description: `${params.referredUser.displayName} (@${params.referredUser.username}) joined using your referral (+${REFERRAL_BONUS_CREDITS} Visit Credits)`.slice(0, 180),
+      category: 'Referral',
+      pointsDelta: 0,
+      targetId: params.referredUser.uid,
+      createdAt: params.now,
+    },
+    {
+      id: crypto.randomUUID(),
+      uid: params.referredUser.uid,
+      type: 'points',
+      title: 'Referral Applied',
+      description: `Joined via @${referrer.username}'s referral (+${REFERRAL_BONUS_CREDITS} credits awarded to referrer)`.slice(0, 180),
+      category: 'Referral',
+      pointsDelta: 0,
+      targetId: referrer.uid,
+      createdAt: params.now,
+    },
+  ]);
+
+  return {
+    referrerUid: referrer.uid,
+    referrerUsername: referrer.username,
+    bonusCredits: REFERRAL_BONUS_CREDITS,
+  };
+}
+
 export async function bootstrapWorkspace(params: {
   uid: string;
   email: string;
   displayName?: string | null;
   photoURL?: string | null;
+  referralCode?: string | null;
 }) {
   try {
     const existing = await db
@@ -225,7 +397,12 @@ export async function bootstrapWorkspace(params: {
       .limit(1);
 
     if (existing.length > 0) {
-      return mapUserWorkspace(existing[0]);
+      const row = existing[0];
+      const ensuredCode = await ensureUserReferralCode(row);
+      return {
+        ...mapUserWorkspace({ ...row, referralCode: ensuredCode }),
+        referralAwardedToUid: null as string | null,
+      };
     }
 
     const displayName = sanitizeDisplayName(params.displayName, params.email);
@@ -244,6 +421,7 @@ export async function bootstrapWorkspace(params: {
 
     const initialPhoto = (params.photoURL || '').trim().slice(0, 140000);
     const now = new Date();
+    const initialReferralCode = buildReferralCodeCandidate();
 
     const inserted = await db
       .insert(users)
@@ -261,6 +439,10 @@ export async function bootstrapWorkspace(params: {
         successfulVisits: 0,
         visitedToday: 0,
         visitCredits: 0,
+        referralCode: initialReferralCode,
+        referredByUid: null,
+        referralCount: 0,
+        referralCreditsEarned: 0,
         unlockedShopIds: [],
         followersCount: 0,
         followingCount: 0,
@@ -277,9 +459,130 @@ export async function bootstrapWorkspace(params: {
       })
       .returning();
 
-    return mapUserWorkspace(inserted[0]);
+    let createdUser = inserted[0];
+    const ensuredCode = await ensureUserReferralCode(createdUser);
+    createdUser = { ...createdUser, referralCode: ensuredCode };
+
+    let referralAwardedToUid: string | null = null;
+    const rawRef = typeof params.referralCode === 'string' ? params.referralCode.trim() : '';
+    if (rawRef && !createdUser.referredByUid) {
+      try {
+        const applied = await db.transaction(async (tx) => {
+          return applyReferralInTx(tx, {
+            referredUser: createdUser,
+            rawCode: rawRef,
+            now: new Date(),
+          });
+        });
+        referralAwardedToUid = applied.referrerUid;
+        createdUser = { ...createdUser, referredByUid: applied.referrerUid };
+      } catch {
+        // Ignore invalid/self referral codes silently during initial bootstrap
+      }
+    }
+
+    return {
+      ...mapUserWorkspace(createdUser),
+      referralAwardedToUid,
+    };
   } catch (error) {
     wrapDbError(error, 'Unable to load your workspace right now. Please try again.');
+  }
+}
+
+export async function claimReferralCode(params: { uid: string; code: string }) {
+  try {
+    const now = new Date();
+    return await db.transaction(async (tx) => {
+      const userRows = await tx
+        .select()
+        .from(users)
+        .where(eq(users.uid, params.uid))
+        .for('update')
+        .limit(1);
+
+      if (userRows.length === 0) {
+        throw new DomainError('User workspace not initialized.', 404);
+      }
+
+      const currentUser = userRows[0];
+      if (currentUser.referredByUid) {
+        throw new DomainError('A referral has already been claimed on this account.', 409);
+      }
+
+      return applyReferralInTx(tx, {
+        referredUser: currentUser,
+        rawCode: params.code,
+        now,
+      });
+    });
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      (error as { code?: string }).code === '23505'
+    ) {
+      throw new DomainError('A referral has already been claimed on this account.', 409);
+    }
+    wrapDbError(error, 'Failed to apply referral code.');
+  }
+}
+
+export async function getMyReferralSummary(uid: string) {
+  try {
+    const [userRows, refRows] = await Promise.all([
+      db.select().from(users).where(eq(users.uid, uid)).limit(1),
+      db
+        .select()
+        .from(referrals)
+        .where(eq(referrals.referrerUid, uid))
+        .orderBy(desc(referrals.createdAt))
+        .limit(50),
+    ]);
+
+    if (userRows.length === 0) {
+      return {
+        referralCode: '',
+        referredByUid: null as string | null,
+        referralCount: 0,
+        referralCreditsEarned: 0,
+        visitCredits: 0,
+        referrals: [] as Array<{
+          id: string;
+          referrerUid: string;
+          referredUid: string;
+          referredName: string;
+          referredUsername: string;
+          referralCode: string;
+          creditsAwarded: number;
+          createdAtMs: number;
+        }>,
+      };
+    }
+
+    const userRow = userRows[0];
+    const referralCode = await ensureUserReferralCode(userRow);
+
+    return {
+      referralCode,
+      referredByUid: userRow.referredByUid ?? null,
+      referralCount: userRow.referralCount ?? refRows.length,
+      referralCreditsEarned: userRow.referralCreditsEarned ?? refRows.length * REFERRAL_BONUS_CREDITS,
+      visitCredits: userRow.visitCredits ?? 0,
+      referrals: refRows.map((r) => ({
+        id: r.id,
+        referrerUid: r.referrerUid,
+        referredUid: r.referredUid,
+        referredName: r.referredName,
+        referredUsername: r.referredUsername,
+        referralCode: r.referralCode,
+        creditsAwarded: r.creditsAwarded,
+        createdAtMs: r.createdAt.getTime(),
+      })),
+    };
+  } catch (error) {
+    wrapDbError(error, 'Failed to load referral stats.');
   }
 }
 

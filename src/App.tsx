@@ -67,9 +67,12 @@ import {
   syncAdsterraOfficialApi,
 } from './services/adsterraService';
 import {
+  captureReferralFromUrl,
+  claimReferralCodeSecure,
   loadOrCreateUserWorkspace,
   recordVerifiedVisit,
   sanitizeDisplayName,
+  subscribeToMyReferrals,
   subscribeToPublicProfiles,
   subscribeToUserActivities,
   subscribeToUserFollows,
@@ -96,6 +99,7 @@ import {
   PaymentPlanId,
   PaymentRequestRecord,
   PublicProfile,
+  ReferralRecord,
   ShopRewardItem,
   SuggestedUser,
   UserPersonalSmartlink,
@@ -259,6 +263,7 @@ export default function App() {
   const [followingList, setFollowingList] = useState<FollowRelation[]>([]);
   const [followersList, setFollowersList] = useState<FollowRelation[]>([]);
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
+  const [referralsList, setReferralsList] = useState<ReferralRecord[]>([]);
 
   // Phase 4 Real-Time Link Management States
   const [approvedLinks, setApprovedLinks] = useState<ManagedLink[]>([]);
@@ -403,6 +408,10 @@ export default function App() {
     []
   );
 
+  useEffect(() => {
+    captureReferralFromUrl();
+  }, []);
+
   // Real Firebase ID Token listener — re-verifies session & admin claims on auth/token changes
   useEffect(() => {
     const unsubscribe = onIdTokenChanged(auth, (user) => {
@@ -419,6 +428,7 @@ export default function App() {
         setFollowingList([]);
         setFollowersList([]);
         setActivities([]);
+        setReferralsList([]);
         setApprovedLinks([]);
         setMySubmittedLinks([]);
         setMyLinkVisits([]);
@@ -524,6 +534,10 @@ export default function App() {
           ...prev,
           demoPoints: remote.totalPoints,
           visitCredits: remote.visitCredits ?? 0,
+          referralCode: remote.referralCode ?? prev.referralCode,
+          referredByUid: remote.referredByUid ?? null,
+          referralCount: remote.referralCount ?? 0,
+          referralCreditsEarned: remote.referralCreditsEarned ?? 0,
           totalVisits: remote.totalVisits,
           successfulVisits: remote.successfulVisits,
           visitedToday: remote.visitedToday,
@@ -651,6 +665,24 @@ export default function App() {
       handleListenerError
     );
 
+    const unsubReferrals = subscribeToMyReferrals(
+      authUser.uid,
+      (summary) => {
+        if (!cancelled) {
+          setReferralsList(summary.referrals || []);
+          setState((prev) => ({
+            ...prev,
+            referralCode: summary.referralCode || prev.referralCode,
+            referredByUid: summary.referredByUid,
+            referralCount: summary.referralCount,
+            referralCreditsEarned: summary.referralCreditsEarned,
+            visitCredits: summary.visitCredits,
+          }));
+        }
+      },
+      handleListenerError
+    );
+
     fetchAdsterraBackendStatus()
       .then((status) => {
         if (!cancelled) setAdsterraBackendStatus(status);
@@ -672,6 +704,7 @@ export default function App() {
       unsubPaymentConfig();
       unsubAdsterraIntegration();
       unsubPersonalSmartlinks();
+      unsubReferrals();
       setAdsterraIntegration(null);
       setAdsterraBackendStatus(DEFAULT_BACKEND_STATUS);
       setPersonalSmartlinks([]);
@@ -951,6 +984,18 @@ export default function App() {
       isRealUser: Boolean(targetUser.isRealUser),
       followersCount: targetUser.followers,
     });
+  };
+
+  const handleClaimReferralCode = async (code: string) => {
+    if (!authUser) return;
+    const res = await claimReferralCodeSecure(code);
+    setState((prev) => ({
+      ...prev,
+      referredByUid: res.referrerUid,
+    }));
+    setToastMessage(
+      `Referral applied! @${res.referrerUsername} received +${res.bonusCredits} Visit Credits`
+    );
   };
 
   // Complete a dwell cycle (20-35s) for an auto-visited link with 12-24h cooldown (never self-visit)
@@ -2082,6 +2127,9 @@ export default function App() {
                   visitorGeoCode={visitorGeoCode}
                   demoPoints={state.demoPoints}
                   visitCredits={state.visitCredits}
+                  referralCode={state.referralCode}
+                  referralCount={state.referralCount}
+                  referralCreditsEarned={state.referralCreditsEarned}
                   totalVisits={state.totalVisits}
                   visitedToday={state.visitedToday}
                   activeCooldownCount={activeCooldownCount}
@@ -2141,6 +2189,7 @@ export default function App() {
                   }}
                   onOpenProLocked={() => openCheckoutModal('multi_5')}
                   onOpenBuyCredits={() => openCheckoutModal('credits_100')}
+                  onOpenProfile={() => navigateTo('profile')}
                   onStartAutoVisit={(startId, preferredBatchIds) =>
                     setAutoVisitSession((prev) => ({
                       active: true,
@@ -2293,6 +2342,12 @@ export default function App() {
                   unlockedShopIds={state.unlockedShopIds}
                   userEmail={authUser.email}
                   accountCreatedAtMs={accountCreatedAtMs}
+                  referralCode={state.referralCode}
+                  referredByUid={state.referredByUid}
+                  referralCount={state.referralCount}
+                  referralCreditsEarned={state.referralCreditsEarned}
+                  referralsList={referralsList}
+                  onClaimReferralCode={handleClaimReferralCode}
                   onBack={() =>
                     navigateTo(previousScreen === 'profile' ? 'home' : previousScreen)
                   }

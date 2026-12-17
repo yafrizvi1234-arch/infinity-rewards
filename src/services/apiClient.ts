@@ -74,7 +74,8 @@ export type SyncTopic =
   | 'payments-config'
   | 'admin-overview'
   | 'adsterra-integration'
-  | 'adsterra-smartlinks';
+  | 'adsterra-smartlinks'
+  | 'referrals';
 
 export function emitSyncTopics(...topics: SyncTopic[]): void {
   if (typeof window === 'undefined') return;

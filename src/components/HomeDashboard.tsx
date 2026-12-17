@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Check,
   Clock,
   Coins,
+  Copy,
   Eye,
   Filter,
   Flag,
+  Gift,
   Globe,
   History,
   Link2,
@@ -43,6 +46,9 @@ interface HomeDashboardProps {
   visitorGeoCode?: string;
   demoPoints: number;
   visitCredits?: number;
+  referralCode?: string;
+  referralCount?: number;
+  referralCreditsEarned?: number;
   totalVisits: number;
   visitedToday: number;
   activeCooldownCount: number;
@@ -79,6 +85,7 @@ interface HomeDashboardProps {
   onChangeVisitMode: (mode: VisitMode) => void;
   onOpenProLocked: () => void;
   onOpenBuyCredits?: () => void;
+  onOpenProfile?: () => void;
   onStartAutoVisit: (startId?: string, preferredBatchIds?: string[]) => void;
   onReportLink?: (link: ManagedLink) => void;
   onNextQueue: () => void;
@@ -113,6 +120,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   visitorGeoCode = 'XX',
   demoPoints,
   visitCredits = 0,
+  referralCode = '',
+  referralCount = 0,
+  referralCreditsEarned = 0,
   totalVisits,
   visitedToday,
   activeCooldownCount,
@@ -149,6 +159,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onChangeVisitMode,
   onOpenProLocked,
   onOpenBuyCredits,
+  onOpenProfile,
   onStartAutoVisit,
   onReportLink,
   onNextQueue,
@@ -166,6 +177,23 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [multiBatchIds, setMultiBatchIds] = useState<string[]>([]);
   const [publishingUrl, setPublishingUrl] = useState<string | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+
+  const referralShareLink = useMemo(() => {
+    if (typeof window === 'undefined' || !referralCode) return '';
+    return `${window.location.origin}${window.location.pathname}?ref=${encodeURIComponent(referralCode)}`;
+  }, [referralCode]);
+
+  const handleCopyInviteLink = async () => {
+    if (!referralShareLink) return;
+    try {
+      await navigator.clipboard.writeText(referralShareLink);
+      setCopiedInvite(true);
+      window.setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      // Ignore clipboard failure silently
+    }
+  };
 
   useEffect(() => {
     const availableIds = new Set(availableLinks.map((l) => l.id));
@@ -458,6 +486,52 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
             );
           })}
+        </div>
+      </section>
+
+      {/* Compact Refer & Earn +50 Credits Banner */}
+      <section
+        aria-label="Referral bonus"
+        className="neon-card-green flex flex-col gap-3 rounded-2xl px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#00FF87]/40 bg-[#00FF87]/15 text-[#00FF87]">
+            <Gift className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-white">
+              Refer &amp; Earn <span className="text-[#00FF87]">+50 Credits</span> per Invite
+            </p>
+            <p className="truncate text-[11px] text-slate-300">
+              Code:{' '}
+              <span className="font-mono-num font-bold text-[#00F5FF]">
+                {referralCode || '---'}
+              </span>{' '}
+              · {referralCount} referred · +{referralCreditsEarned} CR earned
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!referralShareLink}
+            onClick={handleCopyInviteLink}
+            className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#00FF87]/45 bg-[#00FF87]/15 px-3 py-1.5 text-xs font-semibold text-[#00FF87] hover:bg-[#00FF87]/25 disabled:opacity-50"
+          >
+            {copiedInvite ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+            <span>{copiedInvite ? 'Copied Link!' : 'Copy Invite Link'}</span>
+          </button>
+          {onOpenProfile && (
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              className="flex min-h-[36px] items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+            >
+              <span>Manage</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </section>
 

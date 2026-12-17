@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
   Eye,
   EyeOff,
+  Gift,
   KeyRound,
   Lock,
   Mail,
@@ -20,6 +21,11 @@ import {
   signInWithGooglePopup,
   signUpWithEmail,
 } from '../services/authService';
+import {
+  captureReferralFromUrl,
+  getPendingReferralCode,
+  setPendingReferralCode,
+} from '../services/userWorkspaceService';
 
 type AuthMode = 'login' | 'signup' | 'forgot';
 
@@ -29,10 +35,18 @@ export const AuthScreen: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [referralCode, setReferralCode] = useState(() => getPendingReferralCode());
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [authError, setAuthError] = useState<MappedAuthError | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const captured = captureReferralFromUrl();
+    if (captured) {
+      setReferralCode(captured);
+    }
+  }, []);
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
@@ -348,6 +362,33 @@ export const AuthScreen: React.FC = () => {
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Re-enter password"
                       className="min-h-[46px] w-full rounded-xl border border-white/15 bg-[#050817]/85 py-2.5 pr-4 pl-10 text-sm text-white placeholder:text-slate-500 focus:border-[#FF2E93] focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {mode === 'signup' && (
+                <div>
+                  <label
+                    htmlFor="auth-referral-code"
+                    className="block text-xs font-medium text-slate-300"
+                  >
+                    Referral Code (Optional · Referrer earns +50 Credits)
+                  </label>
+                  <div className="relative mt-1.5">
+                    <Gift className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#00FF87]/75" />
+                    <input
+                      id="auth-referral-code"
+                      type="text"
+                      maxLength={32}
+                      value={referralCode}
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/[^a-zA-Z0-9_@-]/g, '');
+                        setReferralCode(val);
+                        setPendingReferralCode(val);
+                      }}
+                      placeholder="e.g. INF7A9K2 (auto-filled from invite link)"
+                      className="min-h-[46px] w-full rounded-xl border border-white/15 bg-[#050817]/85 py-2.5 pr-4 pl-10 text-sm uppercase text-white placeholder:normal-case placeholder:text-slate-500 focus:border-[#00FF87] focus:outline-none"
                     />
                   </div>
                 </div>
