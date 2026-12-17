@@ -1,5 +1,6 @@
 
 
+import crypto from 'node:crypto';
 import { Router, type Response } from 'express';
 import {
   checkProxyDbHealth,
@@ -71,14 +72,136 @@ function getRawTargetUrl(body: Record<string, unknown>): string | null {
   return null;
 }
 
+function verifyWorkerKey(providedRaw: string, configuredRaw: string): boolean {
+  const a = crypto.createHash('sha256').update(providedRaw.trim()).digest();
+  const b = crypto.createHash('sha256').update(configuredRaw.trim()).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+async function probePythonWorker(): Promise<{
+  reachable: boolean;
+  latencyMs: number | null;
+  hasProxyEnv: boolean | null;
+  workerKeyConfigured: boolean | null;
+  error: string | null;
+}> {
+  const workerUrl = process.env.PYTHON_WORKER_URL?.trim().replace(/\/$/, '');
+  if (!workerUrl) {
+    return {
+      reachable: false,
+      latencyMs: null,
+      hasProxyEnv: null,
+      workerKeyConfigured: null,
+      error: 'PYTHON_WORKER_URL is not configured.',
+    };
+  }
+  const startedAt = Date.now();
+  try {
+    const res = await fetch(`${workerUrl}/health`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(12_000),
+    });
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        reachable: false,
+        latencyMs,
+        hasProxyEnv: typeof data?.has_proxy_env === 'boolean' ? data.has_proxy_env : null,
+        workerKeyConfigured:
+          typeof data?.worker_api_key_configured === 'boolean'
+            ? data.worker_api_key_configured
+            : null,
+        error: `Worker health returned HTTP ${res.status}`,
+      };
+    }
+    return {
+      reachable: true,
+      latencyMs,
+      hasProxyEnv: typeof data.has_proxy_env === 'boolean' ? data.has_proxy_env : null,
+      workerKeyConfigured:
+        typeof data.worker_api_key_configured === 'boolean' ? data.worker_api_key_configured : null,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      reachable: false,
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      hasProxyEnv: null,
+      workerKeyConfigured: null,
+      error: err instanceof Error ? err.message : 'Failed to reach Python Worker.',
+    };
+  }
+}
+
+async function forwardToPythonWorkerVisit(params: {
+  workerUrl: string;
+  workerApiKey: string;
+  targetUrl: string;
+  countryCode: string;
+}): Promise<{
+  ok: boolean;
+  status: number;
+  data: Record<string, unknown> | null;
+}> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const workerRes = await fetch(`${params.workerUrl}/visit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': params.workerApiKey,
+        },
+        body: JSON.stringify({
+          targetUrl: params.targetUrl,
+          countryCode: params.countryCode,
+        }),
+        signal: AbortSignal.timeout(35_000),
+      });
+
+      const workerData = (await workerRes.json().catch(() => null)) as Record<
+        string,
+        unknown
+      > | null;
+
+      if (
+        attempt === 0 &&
+        (workerRes.status === 502 || workerRes.status === 503 || workerRes.status === 504)
+      ) {
+        await fetch(`${params.workerUrl}/health`, { signal: AbortSignal.timeout(10_000) }).catch(
+          () => null
+        );
+        continue;
+      }
+
+      return {
+        ok: workerRes.ok,
+        status: workerRes.status,
+        data: workerData,
+      };
+    } catch (err) {
+      if (attempt === 0) {
+        await fetch(`${params.workerUrl}/health`, { signal: AbortSignal.timeout(10_000) }).catch(
+          () => null
+        );
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw new Error('Failed to communicate with the Python Worker server.');
+}
+
 export function createProxyRouter(): Router {
   const router = Router();
 
-  router.get('/health', async (_req, res) => {
+  router.get('/health', async (req, res) => {
     try {
-      const [dbConnected, summary] = await Promise.all([
+      const shouldProbeWorker = req.query.probe === 'true' || req.query.checkWorker === 'true';
+      const [dbConnected, summary, workerProbe] = await Promise.all([
         checkProxyDbHealth(),
         Promise.resolve(getActiveProxySystemSummary()),
+        shouldProbeWorker ? probePythonWorker() : Promise.resolve(null),
       ]);
 
       res.status(dbConnected ? 200 : 503).json({
@@ -91,8 +214,9 @@ export function createProxyRouter(): Router {
         mockFallbackReady: summary.mockFallbackReady,
         supportedCountriesCount: SUPPORTED_PROXY_COUNTRIES.length,
         pythonWorkerConfigured: Boolean(
-          process.env.PYTHON_WORKER_URL && process.env.WORKER_API_KEY
+          process.env.PYTHON_WORKER_URL?.trim() && process.env.WORKER_API_KEY?.trim()
         ),
+        ...(workerProbe ? { pythonWorker: workerProbe } : {}),
         timestamp: new Date().toISOString(),
       });
     } catch (error) {
@@ -144,8 +268,25 @@ export function createProxyRouter(): Router {
 
   router.get('/check-proxy', async (req, res) => {
     try {
-      if (req.query.key !== (process.env.WORKER_API_KEY || 'Rizvi12345')) {
-        res.status(401).json({ error: 'Unauthorized: wrong key' });
+      const workerUrl = process.env.PYTHON_WORKER_URL?.trim().replace(/\/$/, '');
+      const workerApiKey = process.env.WORKER_API_KEY?.trim();
+
+      if (!workerUrl || !workerApiKey) {
+        res.status(500).json({
+          error: 'Python Worker config missing (PYTHON_WORKER_URL / WORKER_API_KEY).',
+        });
+        return;
+      }
+
+      const providedKey =
+        typeof req.headers['x-api-key'] === 'string' && req.headers['x-api-key'].trim() !== ''
+          ? req.headers['x-api-key']
+          : typeof req.query.key === 'string'
+            ? req.query.key
+            : '';
+
+      if (!providedKey || !verifyWorkerKey(providedKey, workerApiKey)) {
+        res.status(401).json({ error: 'Unauthorized: invalid worker key.' });
         return;
       }
 
@@ -155,6 +296,11 @@ export function createProxyRouter(): Router {
           ? req.query.targetUrl.trim()
           : 'https://ipwho.is/';
 
+      if (!isValidHttpUrl(customTarget)) {
+        res.status(400).json({ error: 'targetUrl must be a valid http(s) URL.' });
+        return;
+      }
+
       const country = normalizeSupportedCountry(countryParam);
       if (!country) {
         res.status(400).json({
@@ -163,42 +309,25 @@ export function createProxyRouter(): Router {
         return;
       }
 
-      const workerUrl = process.env.PYTHON_WORKER_URL?.replace(/\/$/, '');
-      const workerApiKey = process.env.WORKER_API_KEY;
-
-      if (!workerUrl || !workerApiKey) {
-        res.status(500).json({
-          error: 'Python Worker config missing (PYTHON_WORKER_URL / WORKER_API_KEY).',
-        });
-        return;
-      }
-
-      const workerRes = await fetch(`${workerUrl}/visit`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': workerApiKey,
-        },
-        body: JSON.stringify({
-          targetUrl: customTarget,
-          countryCode: country.code,
-        }),
+      const workerResult = await forwardToPythonWorkerVisit({
+        workerUrl,
+        workerApiKey,
+        targetUrl: customTarget,
+        countryCode: country.code,
       });
 
-      const workerData = await workerRes.json().catch(() => null);
-
-      if (!workerRes.ok) {
-        res.status(workerRes.status).json({
+      if (!workerResult.ok) {
+        res.status(workerResult.status).json({
           error: 'Python worker returned an error.',
-          workerResponse: workerData,
+          workerResponse: workerResult.data,
         });
         return;
       }
 
       res.json({
-        ok: workerData?.status !== 'failed',
+        ok: workerResult.data?.status !== 'failed',
         countryRequested: country.code,
-        workerResponse: workerData,
+        workerResponse: workerResult.data,
       });
     } catch (error) {
       handleProxyError(res, error, 'Failed to check proxy via Python Worker.');
@@ -270,8 +399,8 @@ export function createProxyRouter(): Router {
           return;
         }
 
-        const workerUrl = process.env.PYTHON_WORKER_URL?.replace(/\/$/, '');
-        const workerApiKey = process.env.WORKER_API_KEY;
+        const workerUrl = process.env.PYTHON_WORKER_URL?.trim().replace(/\/$/, '');
+        const workerApiKey = process.env.WORKER_API_KEY?.trim();
         if (!workerUrl || !workerApiKey) {
           res.status(500).json({
             error: 'Python Worker config missing (PYTHON_WORKER_URL / WORKER_API_KEY).',
@@ -280,43 +409,33 @@ export function createProxyRouter(): Router {
         }
 
         try {
-          const workerRes = await fetch(`${workerUrl}/visit`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-api-key': workerApiKey,
-            },
-            body: JSON.stringify({
-              targetUrl: rawTargetUrl,
-              countryCode: country.code,
-            }),
+          const workerResult = await forwardToPythonWorkerVisit({
+            workerUrl,
+            workerApiKey,
+            targetUrl: rawTargetUrl,
+            countryCode: country.code,
           });
 
-          const workerData = (await workerRes.json().catch(() => null)) as Record<
-            string,
-            unknown
-          > | null;
-
-          if (!workerRes.ok) {
-            res.status(workerRes.status).json({
+          if (!workerResult.ok) {
+            res.status(workerResult.status).json({
               error:
-                (workerData?.detail as string | undefined) ||
-                (workerData?.error as string | undefined) ||
+                (workerResult.data?.detail as string | undefined) ||
+                (workerResult.data?.error as string | undefined) ||
                 'Python Worker execution failed.',
-              workerResponse: workerData,
+              workerResponse: workerResult.data,
             });
             return;
           }
 
           res.json({
-            ok: workerData?.status !== 'failed',
+            ok: workerResult.data?.status !== 'failed',
             mode: 'python-worker-visit',
             fallbackNote: null,
-            result: workerData,
+            result: workerResult.data,
             quota: quotaBefore,
           });
           return;
-        } catch (fetchError) {
+        } catch {
           res.status(502).json({
             error: 'Failed to communicate with the Python Worker server.',
           });

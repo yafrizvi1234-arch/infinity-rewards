@@ -772,7 +772,7 @@ async function triggerPythonWorkerVisit(
   requestedCountry?: unknown
 ): Promise<Record<string, unknown>> {
   const workerUrl = process.env.PYTHON_WORKER_URL?.replace(/\/$/, '');
-  const workerApiKey = process.env.WORKER_API_KEY;
+  const workerApiKey = process.env.WORKER_API_KEY?.trim();
 
   if (!workerUrl || !workerApiKey) {
     return {
@@ -792,43 +792,64 @@ async function triggerPythonWorkerVisit(
 
   let countryCode: string;
   if (typeof requestedCountry === 'string') {
-    const upper = requestedCountry.trim().toUpperCase();
-    countryCode = (WORKER_COUNTRIES as readonly string[]).includes(upper)
-      ? upper
-      : WORKER_COUNTRIES[Math.floor(Math.random() * WORKER_COUNTRIES.length)];
+    const normalized = normalizeAdsterraGeoCode(requestedCountry);
+    countryCode =
+      normalized && (WORKER_COUNTRIES as readonly string[]).includes(normalized)
+        ? normalized
+        : WORKER_COUNTRIES[Math.floor(Math.random() * WORKER_COUNTRIES.length)];
   } else {
     countryCode = WORKER_COUNTRIES[Math.floor(Math.random() * WORKER_COUNTRIES.length)];
   }
 
-  try {
-    const workerRes = await fetch(`${workerUrl}/visit`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': workerApiKey,
-      },
-      body: JSON.stringify({
-        targetUrl,
-        countryCode,
-      }),
-      signal: AbortSignal.timeout(25000),
-    });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const workerRes = await fetch(`${workerUrl}/visit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': workerApiKey,
+        },
+        body: JSON.stringify({
+          targetUrl,
+          countryCode,
+        }),
+        signal: AbortSignal.timeout(35_000),
+      });
 
-    const workerData = await workerRes.json().catch(() => null);
+      const workerData = await workerRes.json().catch(() => null);
 
-    return {
-      ok: workerRes.ok && workerData?.status !== 'failed',
-      httpStatus: workerRes.status,
-      countryRequested: countryCode,
-      workerResponse: workerData,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      countryRequested: countryCode,
-      error: err instanceof Error ? err.message : 'Python worker request failed.',
-    };
+      if (
+        attempt === 0 &&
+        (workerRes.status === 502 || workerRes.status === 503 || workerRes.status === 504)
+      ) {
+        await fetch(`${workerUrl}/health`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+        continue;
+      }
+
+      return {
+        ok: workerRes.ok && workerData?.status !== 'failed',
+        httpStatus: workerRes.status,
+        countryRequested: countryCode,
+        workerResponse: workerData,
+      };
+    } catch (err) {
+      if (attempt === 0) {
+        await fetch(`${workerUrl}/health`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+        continue;
+      }
+      return {
+        ok: false,
+        countryRequested: countryCode,
+        error: err instanceof Error ? err.message : 'Python worker request failed.',
+      };
+    }
   }
+
+  return {
+    ok: false,
+    countryRequested: countryCode,
+    error: 'Python worker request failed.',
+  };
 }
 
 async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
@@ -875,6 +896,7 @@ export function createApp() {
       Boolean(origin) &&
       (origin === 'https://yafrizvi1234-arch.github.io' ||
         origin === 'https://infinity-rewards-fihc.onrender.com' ||
+        origin === 'https://infinity-rewards.onrender.com' ||
         (hostHeader &&
           (origin === `https://${hostHeader}` || origin === `http://${hostHeader}`)) ||
         extraAllowedOrigins.has(origin!) ||

@@ -624,7 +624,7 @@ class RainproxyAdapter implements ProxyProviderAdapter {
     const protocol: ProxyProtocol = input.protocol === 'socks5' ? 'socks5' : 'http';
     const countryParam = input.country.code.toLowerCase();
     const targetedUser = /-country-/i.test(username)
-      ? username
+      ? username.replace(/-country-[^-\s]*/i, `-country-${countryParam}`)
       : `${username}-country-${countryParam}`;
     const scheme = protocol === 'socks5' ? 'socks5' : 'http';
     const proxyUrl = `${scheme}://${encodeURIComponent(targetedUser)}:${encodeURIComponent(
