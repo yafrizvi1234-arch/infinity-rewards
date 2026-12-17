@@ -1,3 +1,4 @@
+
 import { Router, type Response } from 'express';
 import {
   checkProxyDbHealth,
@@ -268,11 +269,21 @@ export function createProxyRouter(): Router {
           return;
         }
 
+<<<<<<< HEAD
         const workerUrl = process.env.PYTHON_WORKER_URL?.replace(/\/$/, '');
         const workerApiKey = process.env.WORKER_API_KEY;
         if (!workerUrl || !workerApiKey) {
           res.status(500).json({
             error: 'Python Worker config missing (PYTHON_WORKER_URL / WORKER_API_KEY).',
+=======
+        let browserResult;
+        try {
+        } catch (err) {
+          logProxyEvent('error', 'smartlink_visit_failed', {
+            uid: user.uid,
+            targetUrl,
+            message: err instanceof Error ? err.message : 'unknown',
+>>>>>>> 84eea7b (fix proxyRoutes remove legacy browserResult block)
           });
           return;
         }
