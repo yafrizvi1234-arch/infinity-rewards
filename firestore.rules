@@ -480,6 +480,8 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    // 🔴 UPDATED: Multi (5) is now a MONTHLY subscription (30 days).
+    // `expiresAt` is required and must be strictly after `activatedAt`.
     function isValidMultiEntitlement(data, userId) {
       return data.keys().hasAll([
           'uid',
@@ -492,6 +494,7 @@ service cloud.firestore {
           'approvedBy',
           'approvedByEmail',
           'activatedAt',
+          'expiresAt',
           'updatedAt'
         ])
         && data.keys().hasOnly([
@@ -505,6 +508,7 @@ service cloud.firestore {
           'approvedBy',
           'approvedByEmail',
           'activatedAt',
+          'expiresAt',
           'updatedAt'
         ])
         && isValidId(data.uid) && data.uid == userId
@@ -517,6 +521,8 @@ service cloud.firestore {
         && isValidId(data.approvedBy) && data.approvedBy == request.auth.uid
         && data.approvedByEmail is string && data.approvedByEmail.lower() == 'yafrizvi1234@gmail.com'
         && data.activatedAt is timestamp
+        && data.expiresAt is timestamp
+        && data.expiresAt > data.activatedAt
         && data.updatedAt is timestamp;
     }
 
@@ -657,7 +663,7 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() && isValidUsername(username) && existing().uid == request.auth.uid;
     }
 
-    // Owner-Only User Workspace (Points & Visits cannot be arbitrarily edited by client)
+    // Owner-Only User Workspace
     match /users/{userId} {
       allow get: if isValidId(userId) && isVerifiedUser() && isOwner(userId);
       allow list: if false;
@@ -684,14 +690,12 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Profile Edit
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bio', 'photoURL', 'activeAccent', 'username', 'updatedAt'])
             && existsAfter(/databases/$(database)/documents/usernames/$(incoming().username))
             && getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == request.auth.uid
           )
           ||
-          // Action 2: Verified Single Visit Completion
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['totalPoints', 'totalVisits', 'successfulVisits', 'visitedToday', 'lastActivityId', 'updatedAt'])
             && ('lastActivityId' in incoming())
@@ -706,7 +710,6 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/activities/$(incoming().lastActivityId)).data.pointsDelta == (incoming().totalPoints - existing().totalPoints)
           )
           ||
-          // Action 3: Shop Accent / Badge Unlock
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['unlockedShopIds', 'activeAccent', 'updatedAt'])
             && incoming().unlockedShopIds.size() <= existing().unlockedShopIds.size() + 1
@@ -716,7 +719,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Public Creator Profiles (Zero PII, bounded stats sync)
+    // Public Creator Profiles
     match /publicProfiles/{userId} {
       allow get: if isValidId(userId) && isVerifiedUser();
       allow list: if isVerifiedUser() && resource.data.isDiscoverable == true;
@@ -786,7 +789,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Deterministic Follow Graph (No duplicate follows possible)
+    // Follow Graph
     match /follows/{followId} {
       allow get: if isValidId(followId)
         && isVerifiedUser()
@@ -816,12 +819,12 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Admin Collection Strictly Locked (Email-Based Auth Only — No UID Admin Docs)
+    // Admin Collection Strictly Locked
     match /admins/{docId} {
       allow read, write: if false;
     }
 
-    // Canonical URL Hash Registry (Prevents Duplicate Link Submissions)
+    // Canonical URL Hash Registry
     match /linkRegistry/{urlKey} {
       allow get: if isValidId(urlKey) && isVerifiedUser();
       allow list: if false;
@@ -899,7 +902,6 @@ service cloud.firestore {
         && (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt)
         && incoming().updatedAt == request.time
         && (
-          // Action 3: Verified Admin Email moderation (Approve, Reject, Clear Reports, or normalize legacy schema)
           (
             isAdmin()
             && incoming().moderatedBy == request.auth.uid
@@ -954,7 +956,6 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action 1: Owner edits their link (Smartlinks stay live; Websites re-enter review)
           (
             existing().ownerId == request.auth.uid
             && (
@@ -1007,7 +1008,6 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/linkRegistry/$(incoming().urlKey)).data.linkId == linkId
           )
           ||
-          // Action 2: Verified user reports a live link (paired atomically with /linkReports)
           (
             (
               existing().status == 'approved'
@@ -1025,7 +1025,7 @@ service cloud.firestore {
         && (existing().ownerId == request.auth.uid || isAdmin());
     }
 
-    // External Link Opening History (Spam-Prevention Cooldown & Log Only — Zero Points)
+    // External Link Opening History
     match /linkVisits/{visitId} {
       allow get: if isValidId(visitId) && isVerifiedUser() && existing().uid == request.auth.uid;
       allow list: if isVerifiedUser() && resource.data.uid == request.auth.uid;
@@ -1079,7 +1079,7 @@ service cloud.firestore {
       allow delete: if isValidId(reportId) && isAdmin();
     }
 
-    // Admin Moderation Audit Logs (Strictly Verified Admin Email Only)
+    // Admin Moderation Audit Logs
     match /moderationLogs/{logId} {
       allow get: if isValidId(logId) && isAdmin();
       allow list: if isAdmin();
@@ -1094,7 +1094,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Immutable Transaction ID Uniqueness Lock (Prevents Duplicate TxID Claims)
+    // Transaction ID Uniqueness Lock
     match /paymentTransactions/{txKey} {
       allow get: if isValidId(txKey) && isValidTransactionId(txKey) && isVerifiedUser();
       allow list: if false;
@@ -1114,7 +1114,9 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Multi (5) 50 BDT Payment Requests (Owner Submit + Verified Admin Review Only)
+    // 🔴 UPDATED: Multi (5) 50 BDT Payment Requests
+    // Now supports RENEWAL — a user with an existing (even expired) entitlement
+    // can submit a new payment request without being blocked.
     match /paymentRequests/{requestId} {
       allow get: if isValidId(requestId)
         && isVerifiedUser()
@@ -1134,7 +1136,8 @@ service cloud.firestore {
         && !('reviewedAt' in incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && !exists(/databases/$(database)/documents/multiEntitlements/$(request.auth.uid))
+        // 🔴 REMOVED: `!exists(multiEntitlements/uid)` — this blocked renewals.
+        // Now renewal is allowed whether or not an entitlement already exists.
         && existsAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId))
         && getAfter(/databases/$(database)/documents/paymentTransactions/$(incoming().transactionId)).data.requestId == requestId;
 
@@ -1187,7 +1190,9 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Verified Multi (5) Entitlements (Strictly Admin-Activated & Admin-Revocable)
+    // 🔴 UPDATED: Verified Multi (5) Entitlements (MONTHLY SUBSCRIPTION)
+    // - create: validates expiresAt is set (> activatedAt)
+    // - update: NEW — allows admin renewal to extend expiresAt by ~30 days
     match /multiEntitlements/{userId} {
       allow get: if isValidId(userId)
         && isVerifiedUser()
@@ -1200,6 +1205,9 @@ service cloud.firestore {
         && isValidMultiEntitlement(incoming(), userId)
         && incoming().activatedAt == request.time
         && incoming().updatedAt == request.time
+        && incoming().expiresAt > incoming().activatedAt
+        && incoming().expiresAt >= incoming().activatedAt + duration.value(29, 'd')
+        && incoming().expiresAt <= incoming().activatedAt + duration.value(31, 'd')
         && !exists(/databases/$(database)/documents/multiEntitlements/$(userId))
         && existsAfter(/databases/$(database)/documents/paymentRequests/$(incoming().sourceRequestId))
         && getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().sourceRequestId)).data.uid == userId
@@ -1208,12 +1216,50 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().sourceRequestId)).data.amountBdt == 50
         && getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().sourceRequestId)).data.transactionId == incoming().transactionId;
 
-      allow update: if false;
+      // 🔴 NEW: Allow admin to RENEW — extend expiresAt by ~30 days
+      allow update: if isValidId(userId)
+        && isAdmin()
+        && isValidMultiEntitlement(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().planId == existing().planId
+        && incoming().activatedAt == existing().activatedAt
+        && incoming().expiresAt > existing().expiresAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'active',
+          'sourceRequestId',
+          'transactionId',
+          'approvedBy',
+          'approvedByEmail',
+          'expiresAt',
+          'updatedAt'
+        ])
+        && existsAfter(/databases/$(database)/documents/paymentRequests/$(incoming().sourceRequestId))
+        && getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().sourceRequestId)).data.uid == userId
+        && getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().sourceRequestId)).data.status == 'approved'
+        && getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().sourceRequestId)).data.planId == 'multi_5'
+        && getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().sourceRequestId)).data.amountBdt == 50
+        && getAfter(/databases/$(database)/documents/paymentRequests/$(incoming().sourceRequestId)).data.transactionId == incoming().transactionId
+        && (
+          // Renewal while active — extend from current expiry
+          (
+            existing().expiresAt > request.time
+            && incoming().expiresAt >= existing().expiresAt + duration.value(29, 'd')
+            && incoming().expiresAt <= existing().expiresAt + duration.value(31, 'd')
+          )
+          ||
+          // Renewal after expiry — extend from now
+          (
+            existing().expiresAt <= request.time
+            && incoming().expiresAt >= request.time + duration.value(29, 'd')
+            && incoming().expiresAt <= request.time + duration.value(31, 'd')
+          )
+        );
 
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Admin-Managed bKash & Nagad Personal Payment Numbers (Readable by Verified Users, Writable Only by Admin)
+    // Admin-Managed bKash & Nagad Payment Numbers
     match /paymentConfig/{configId} {
       allow get: if isValidId(configId) && configId == 'multi_5' && isVerifiedUser();
       allow list: if false;
@@ -1227,7 +1273,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Strictly Owner-Isolated Individual Adsterra Integration (No Admin or Cross-User Access)
+    // Owner-Isolated Adsterra Integration
     match /adsterraIntegrations/{userId} {
       allow get: if isValidId(userId) && isVerifiedUser() && isOwner(userId);
       allow list: if false;
@@ -1251,7 +1297,7 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isVerifiedUser() && isOwner(userId);
     }
 
-    // Strictly Owner-Isolated Personal Smartlinks (No Admin or Cross-User Mixing)
+    // Owner-Isolated Personal Smartlinks
     match /userSmartlinks/{linkId} {
       allow get: if isValidId(linkId)
         && isVerifiedUser()
