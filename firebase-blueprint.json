@@ -350,8 +350,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["
-          ", "website"]
+          "enum": ["smartlink", "website"]
         },
         "title": {
           "type": "string",

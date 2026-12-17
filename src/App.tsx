@@ -42,6 +42,7 @@ import {
 } from './services/linkService';
 import {
   DEFAULT_PAYMENT_NUMBERS,
+  getMulti5SubscriptionStatus,
   reviewPaymentRequestSecure,
   revokeMulti5PaymentAccessSecure,
   submitMulti5PaymentRequest,
@@ -100,8 +101,6 @@ import {
   UserProfileData,
   VisitMode,
   VisitTab,
-  // 🔴 NEW: Multi 5 monthly subscription helper
-  getMulti5SubscriptionStatus,
 } from './types';
 
 import { validateAndNormalizeUrl } from './utils/urlValidator';
@@ -2307,6 +2306,7 @@ export default function App() {
         preferredBatchIds={autoVisitSession?.preferredBatchIds}
         sessionNonce={autoVisitSession?.nonce ?? 0}
         isMulti5Active={isMulti5Active}
+        hasPendingMultiPayment={hasPendingMultiPayment}
         multi5DaysLeft={multi5DaysLeft}
         visitMode={visitMode}
         cooldowns={state.cooldowns}

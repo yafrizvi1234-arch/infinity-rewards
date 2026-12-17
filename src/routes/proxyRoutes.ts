@@ -270,25 +270,11 @@ export function createProxyRouter(): Router {
           return;
         }
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-=======
->>>>>>> 7266ed6 (overwrite proxyRoutes with clean version removing browserResult)
         const workerUrl = process.env.PYTHON_WORKER_URL?.replace(/\/$/, '');
         const workerApiKey = process.env.WORKER_API_KEY;
         if (!workerUrl || !workerApiKey) {
           res.status(500).json({
             error: 'Python Worker config missing (PYTHON_WORKER_URL / WORKER_API_KEY).',
-<<<<<<< HEAD
-=======
-        let browserResult;
-        try {
-        } catch (err) {
-          logProxyEvent('error', 'smartlink_visit_failed', {
-            uid: user.uid,
-            targetUrl,
-            message: err instanceof Error ? err.message : 'unknown',
->>>>>>> 84eea7b (fix proxyRoutes remove legacy browserResult block)
           });
           return;
         }
@@ -336,55 +322,6 @@ export function createProxyRouter(): Router {
           });
           return;
         }
-=======
-          });
-          return;
-        }
-
-        try {
-          const workerRes = await fetch(`${workerUrl}/visit`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-api-key': workerApiKey,
-            },
-            body: JSON.stringify({
-              targetUrl: rawTargetUrl,
-              countryCode: country.code,
-            }),
-          });
-
-          const workerData = (await workerRes.json().catch(() => null)) as Record<
-            string,
-            unknown
-          > | null;
-
-          if (!workerRes.ok) {
-            res.status(workerRes.status).json({
-              error:
-                (workerData?.detail as string | undefined) ||
-                (workerData?.error as string | undefined) ||
-                'Python Worker execution failed.',
-              workerResponse: workerData,
-            });
-            return;
-          }
-
-          res.json({
-            ok: workerData?.status !== 'failed',
-            mode: 'python-worker-visit',
-            fallbackNote: null,
-            result: workerData,
-            quota: quotaBefore,
-          });
-          return;
-        } catch (fetchError) {
-          res.status(502).json({
-            error: 'Failed to communicate with the Python Worker server.',
-          });
-          return;
-        }
->>>>>>> 7266ed6 (overwrite proxyRoutes with clean version removing browserResult)
       }
 
       // ফলব্যাক পুরোনো ipwho.is জিও-চেক
