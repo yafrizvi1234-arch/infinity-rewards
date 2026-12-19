@@ -17,6 +17,8 @@ import {
   createProxyRouter,
   handleAdminProxyStatsRequest,
 } from './src/routes/proxyRoutes.ts';
+// 🆕 Obscura-node browser visit (JS-capable, ~30 MB RAM)
+import { visitWithFreshIdentity } from './src/services/proxy/browserPool.ts';
 
 interface PlacementPreviewItem {
   id: string;
@@ -90,11 +92,18 @@ const DATA_DIR = path.join(ROOT_DIR, '.data');
 const MASTER_KEY_FILE = path.join(DATA_DIR, '.master.key');
 const ADSTERRA_API_BASE = 'https://api3.adsterratools.com/publisher';
 
-// Python Worker-এ পাঠানোর জন্য সাপোর্টেড ২০টি দেশ
 const WORKER_COUNTRIES = [
   'US', 'AE', 'GB', 'CA', 'AU', 'DE', 'NL', 'SE', 'NZ', 'BE',
   'AT', 'IE', 'BG', 'BR', 'CL', 'DJ', 'HK', 'JP', 'SG', 'MM',
 ] as const;
+
+// 🆕 Visit engine selector: 'python' | 'obscura' | 'hybrid'
+type VisitEngine = 'python' | 'obscura' | 'hybrid';
+const VISIT_ENGINE: VisitEngine = (() => {
+  const raw = (process.env.VISIT_ENGINE || 'python').toLowerCase().trim();
+  if (raw === 'obscura' || raw === 'hybrid') return raw;
+  return 'python';
+})();
 
 let fallbackEphemeralKey: Buffer | null = null;
 
@@ -766,7 +775,20 @@ function normalizeAndValidateTxId(raw: unknown): string {
   return normalized;
 }
 
-// নতুন হেল্পার: Python Worker + Rainproxy দিয়ে প্রক্সি ভিজিট করানো
+// ============================================================================
+// 🆕 Visit Engine Dispatch — Python Worker / Obscura Browser / Hybrid
+// ============================================================================
+
+function pickVisitCountry(requestedCountry?: unknown): string {
+  if (typeof requestedCountry === 'string') {
+    const normalized = normalizeAdsterraGeoCode(requestedCountry);
+    if (normalized && (WORKER_COUNTRIES as readonly string[]).includes(normalized)) {
+      return normalized;
+    }
+  }
+  return WORKER_COUNTRIES[Math.floor(Math.random() * WORKER_COUNTRIES.length)];
+}
+
 async function triggerPythonWorkerVisit(
   targetUrl: string,
   requestedCountry?: unknown
@@ -790,16 +812,7 @@ async function triggerPythonWorkerVisit(
     };
   }
 
-  let countryCode: string;
-  if (typeof requestedCountry === 'string') {
-    const normalized = normalizeAdsterraGeoCode(requestedCountry);
-    countryCode =
-      normalized && (WORKER_COUNTRIES as readonly string[]).includes(normalized)
-        ? normalized
-        : WORKER_COUNTRIES[Math.floor(Math.random() * WORKER_COUNTRIES.length)];
-  } else {
-    countryCode = WORKER_COUNTRIES[Math.floor(Math.random() * WORKER_COUNTRIES.length)];
-  }
+  const countryCode = pickVisitCountry(requestedCountry);
 
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -828,6 +841,7 @@ async function triggerPythonWorkerVisit(
 
       return {
         ok: workerRes.ok && workerData?.status !== 'failed',
+        mode: 'python-worker',
         httpStatus: workerRes.status,
         countryRequested: countryCode,
         workerResponse: workerData,
@@ -839,6 +853,7 @@ async function triggerPythonWorkerVisit(
       }
       return {
         ok: false,
+        mode: 'python-worker',
         countryRequested: countryCode,
         error: err instanceof Error ? err.message : 'Python worker request failed.',
       };
@@ -847,9 +862,72 @@ async function triggerPythonWorkerVisit(
 
   return {
     ok: false,
+    mode: 'python-worker',
     countryRequested: countryCode,
     error: 'Python worker request failed.',
   };
+}
+
+/**
+ * 🆕 Obscura-node headless browser visit.
+ * Runs real JavaScript (unlike curl_cffi) with built-in stealth + proxy,
+ * so Adsterra's JS-driven impression tracker can execute.
+ */
+async function triggerObscuraBrowserVisit(
+  targetUrl: string,
+  requestedCountry?: unknown
+): Promise<Record<string, unknown>> {
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    return {
+      ok: false,
+      skipped: true,
+      error: 'Target URL must be a valid http(s) URL.',
+    };
+  }
+
+  const countryCode = pickVisitCountry(requestedCountry);
+
+  try {
+    const result = await visitWithFreshIdentity(targetUrl, countryCode);
+    return {
+      ok: result.status === 'success',
+      mode: 'obscura-browser',
+      httpStatus: result.httpStatus,
+      countryRequested: countryCode,
+      latencyMs: result.latencyMs,
+      exitIp: result.exitIp,
+      finalUrl: result.finalUrl,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      mode: 'obscura-browser',
+      countryRequested: countryCode,
+      error: err instanceof Error ? err.message : 'Obscura browser visit failed.',
+    };
+  }
+}
+
+/**
+ * 🆕 Unified dispatcher — obeys VISIT_ENGINE env var.
+ *  - 'python'  (default): Python Worker (curl_cffi) only
+ *  - 'obscura' : Obscura-node browser only (JS-capable)
+ *  - 'hybrid'  : Try Python Worker first; fall back to Obscura on failure
+ */
+async function triggerVisit(
+  targetUrl: string,
+  requestedCountry?: unknown
+): Promise<Record<string, unknown>> {
+  if (VISIT_ENGINE === 'obscura') {
+    return triggerObscuraBrowserVisit(targetUrl, requestedCountry);
+  }
+  if (VISIT_ENGINE === 'hybrid') {
+    const pyResult = await triggerPythonWorkerVisit(targetUrl, requestedCountry);
+    if (pyResult.ok) return pyResult;
+    const browserResult = await triggerObscuraBrowserVisit(targetUrl, requestedCountry);
+    return { ...browserResult, fallbackFrom: 'python' };
+  }
+  return triggerPythonWorkerVisit(targetUrl, requestedCountry);
 }
 
 async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
@@ -867,7 +945,8 @@ async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
           while (index < claimed.length) {
             const current = claimed[index++];
             if (current?.targetUrl && /^https?:\/\//i.test(current.targetUrl)) {
-              await triggerPythonWorkerVisit(current.targetUrl, current.country ?? undefined);
+              // 🆕 route through unified engine dispatcher
+              await triggerVisit(current.targetUrl, current.country ?? undefined);
             }
           }
         }
@@ -918,7 +997,10 @@ export function createApp() {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({
+      ok: true,
+      visitEngine: VISIT_ENGINE,
+    });
   });
 
   app.get('/api/geo', (req, res) => {
@@ -1035,7 +1117,6 @@ export function createApp() {
     }
   });
 
-  // UPDATED: +1 Visit Credit per completed visit & auto-release pending impressions when owner gains credit
   app.post('/api/workspace/visit', requireAuth, async (req: AuthRequest, res) => {
     try {
       const result = await repo.recordVerifiedVisit({
@@ -1216,7 +1297,7 @@ export function createApp() {
     }
   });
 
-  // UPDATED: Credit-gated Python Worker + Rainproxy impression delivery (queues if owner has 0 credits)
+  // 🆕 Uses unified triggerVisit (respects VISIT_ENGINE env)
   app.post('/api/links/visit-open', requireAuth, async (req: AuthRequest, res) => {
     try {
       const targetUrl = String(req.body?.url || '').trim();
@@ -1240,7 +1321,7 @@ export function createApp() {
 
       let proxyVisit: Record<string, unknown> | null = null;
       if (result.impressionStatus === 'delivered' && targetUrl && /^https?:\/\//i.test(targetUrl)) {
-        proxyVisit = await triggerPythonWorkerVisit(targetUrl, requestedCountry);
+        proxyVisit = await triggerVisit(targetUrl, requestedCountry);
       } else if (result.impressionStatus === 'pending') {
         proxyVisit = {
           ok: true,
@@ -1872,41 +1953,25 @@ export function createApp() {
 }
 
 // ===========================================================================
-// STARTUP MIGRATION: Multi (5) Monthly Subscription expires_at
+// STARTUP MIGRATIONS
 // ===========================================================================
 
-/**
- * Idempotent startup migration:
- * Adds multi_entitlements.expires_at column if not already present, and
- * backfills existing rows so they get 30 days of validity from their activated_at.
- *
- * Safe to run on every server start. Errors are logged but never crash the server.
- */
 async function ensureMultiEntitlementsSchema(): Promise<void> {
   try {
-    // 1) Add the column with a safe default so NOT NULL is satisfiable
     await db.execute(sql`
       ALTER TABLE multi_entitlements
       ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ NOT NULL
       DEFAULT (NOW() + INTERVAL '30 days')
     `);
-
-    // 2) Backfill: for rows that were activated more than 1 day ago and got the
-    //    migration-time default, treat their real expiry as activated_at + 30 days.
-    //    This is a one-time correction and is idempotent because once
-    //    activated_at + 30d is written, subsequent runs find no matching rows.
     await db.execute(sql`
       UPDATE multi_entitlements
       SET expires_at = activated_at + INTERVAL '30 days'
       WHERE activated_at < NOW() - INTERVAL '1 day'
         AND expires_at > activated_at + INTERVAL '29 days'
     `);
-
     console.log('[schema] multi_entitlements.expires_at migration completed.');
   } catch (err) {
     console.error('[schema] Failed to ensure multi_entitlements.expires_at:', err);
-    // Don't rethrow: server should still start so we don't break the whole app
-    // if the DB is temporarily unavailable.
   }
 }
 
@@ -1975,7 +2040,6 @@ async function startServer() {
   const app = createApp();
   const httpServer = http.createServer(app);
 
-  // Run schema migrations before accepting requests
   await ensureMultiEntitlementsSchema();
   await ensureCreditSystemSchema();
 
@@ -2029,6 +2093,7 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`INFINITY REWARDS server listening on http://0.0.0.0:${PORT}`);
+    console.log(`[visit] engine=${VISIT_ENGINE} (set VISIT_ENGINE=python|obscura|hybrid)`);
   });
 }
 
