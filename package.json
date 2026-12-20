@@ -50,6 +50,7 @@
     "vite-plugin-pwa": "^2.0.0"
   },
   "allowScripts": {
-    "obscura-node@1.2.1": true
+    "obscura-node@1.2.1": true,
+    "obscura-node": "true"
   }
 }
