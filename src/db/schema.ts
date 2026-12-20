@@ -25,7 +25,7 @@ export const users = pgTable('users', {
   successfulVisits: integer('successful_visits').notNull().default(0),
   visitedToday: integer('visited_today').notNull().default(0),
   visitCredits: integer('visit_credits').notNull().default(0),
-  referralCode: text('referral_code').unique(),
+  referralCode: text('referral_code').unique('users_referral_code_key'),
   referredByUid: text('referred_by_uid'),
   referralCount: integer('referral_count').notNull().default(0),
   referralCreditsEarned: integer('referral_credits_earned').notNull().default(0),
@@ -66,7 +66,7 @@ export const activities = pgTable('activities', {
 export const referrals = pgTable('referrals', {
   id: text('id').primaryKey(),
   referrerUid: text('referrer_uid').notNull(),
-  referredUid: text('referred_uid').notNull().unique(),
+  referredUid: text('referred_uid').notNull().unique('referrals_referred_uid_key'),
   referredName: text('referred_name').notNull(),
   referredUsername: text('referred_username').notNull(),
   referralCode: text('referral_code').notNull(),
