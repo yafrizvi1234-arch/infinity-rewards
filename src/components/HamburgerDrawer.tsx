@@ -4,6 +4,7 @@ import {
   Link2,
   LogOut,
   RotateCcw,
+  Settings,
   ShieldCheck,
   ShoppingBag,
   Trophy,
@@ -37,6 +38,7 @@ const MENU_ITEMS: {
   { id: 'shop', label: 'Shop', icon: ShoppingBag },
   { id: 'adsterra', label: 'Adsterra', icon: ShieldCheck },
   { id: 'profile', label: 'Profile', icon: User },
+  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 export const HamburgerDrawer: React.FC<HamburgerDrawerProps> = ({
@@ -143,6 +145,10 @@ export const HamburgerDrawer: React.FC<HamburgerDrawerProps> = ({
                 profile: {
                   box: 'border-[#B84DFF]/55 bg-[#B84DFF]/15 text-white shadow-[0_0_16px_-6px_rgba(184,77,255,0.5)]',
                   icon: 'text-[#C084FC]',
+                },
+                settings: {
+                  box: 'border-[#00F5FF]/55 bg-[#00F5FF]/15 text-white shadow-[0_0_16px_-6px_rgba(0,245,255,0.5)]',
+                  icon: 'text-[#00F5FF]',
                 },
               };
               const style = activeNeonByRoute[id] ?? activeNeonByRoute.home;

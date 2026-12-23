@@ -1,5 +1,5 @@
 import React from 'react';
-import { BarChart3, Bell, Menu } from 'lucide-react';
+import { BarChart3, Bell, Menu, Settings } from 'lucide-react';
 import { Avatar } from './Avatar';
 import { PWAInstallButton } from './PWAInstallButton';
 import { MainScreen, UserProfileData } from '../types';
@@ -11,6 +11,7 @@ interface TopNavProps {
   activeScreen: MainScreen;
   onOpenMenu: () => void;
   onOpenNotifications: () => void;
+  onOpenSettings: () => void;
   onOpenProfile: () => void;
   onNavigateHome: () => void;
 }
@@ -22,6 +23,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   activeScreen,
   onOpenMenu,
   onOpenNotifications,
+  onOpenSettings,
   onOpenProfile,
   onNavigateHome,
 }) => {
@@ -83,6 +85,19 @@ export const TopNav: React.FC<TopNavProps> = ({
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Open Settings"
+            className={`flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border transition-all focus-visible:outline-2 focus-visible:outline-[#00F5FF] active:scale-95 sm:min-h-[40px] sm:min-w-[40px] ${
+              activeScreen === 'settings'
+                ? 'border-[#00F5FF]/65 bg-[#00F5FF]/15 text-[#00F5FF]'
+                : 'border-transparent text-slate-200 hover:bg-[#00F5FF]/10 hover:text-[#00F5FF]'
+            }`}
+          >
+            <Settings className="h-5 w-5" />
           </button>
 
           <button

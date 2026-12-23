@@ -3,6 +3,7 @@ import {
   Home,
   Link2,
   LogOut,
+  Settings,
   ShieldCheck,
   ShoppingBag,
   Trophy,
@@ -122,6 +123,24 @@ export const DesktopSidebar: React.FC<DesktopSidebarProps> = ({
               }`}
             />
             <span className="whitespace-nowrap">Profile</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectScreen('settings')}
+            aria-current={activeScreen === 'settings' ? 'page' : undefined}
+            className={`flex min-h-[44px] w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-sm font-medium transition-all focus-visible:outline-2 focus-visible:outline-[#00F5FF] ${
+              activeScreen === 'settings'
+                ? 'border-[#00F5FF]/60 bg-gradient-to-r from-[#00F5FF]/22 via-[#B84DFF]/15 to-transparent text-white shadow-[0_0_18px_-4px_rgba(0,245,255,0.45)]'
+                : 'border-transparent text-slate-300 hover:border-white/10 hover:bg-white/[0.06] hover:text-white'
+            }`}
+          >
+            <Settings
+              className={`h-4 w-4 ${
+                activeScreen === 'settings' ? 'text-[#00F5FF]' : 'text-slate-400'
+              }`}
+            />
+            <span className="whitespace-nowrap">Settings</span>
           </button>
 
           {isAdmin && (

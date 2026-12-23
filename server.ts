@@ -1071,14 +1071,51 @@ export function createApp() {
     }
   });
 
-  app.get('/api/workspace/profiles', requireAuth, async (_req: AuthRequest, res) => {
+  app.get('/api/workspace/profiles', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const profiles = await repo.getPublicProfiles();
+      const profiles = await repo.getPublicProfiles(req.verifiedUser!.uid);
       res.json({ profiles });
     } catch (error) {
       handleRouteError(res, error, 'Failed to load public profiles.');
     }
   });
+
+  app.put('/api/workspace/settings', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const settings = await repo.updateUserSettings(req.verifiedUser!.uid, req.body?.settings ?? req.body);
+      res.json({ settings });
+    } catch (error) {
+      handleRouteError(res, error, 'Failed to save user settings.');
+    }
+  });
+
+  app.get('/api/settings/system', requireAuth, async (_req: AuthRequest, res) => {
+    try {
+      const settings = await repo.getSystemSettings();
+      res.json({ settings });
+    } catch (error) {
+      handleRouteError(res, error, 'Failed to load platform settings.');
+    }
+  });
+
+  app.put(
+    '/api/admin/settings/system',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        // Note: Paid plans/credits NEVER auto-approve and have zero settings here.
+        const settings = await repo.updateSystemSettings({
+          settings: (req.body?.settings ?? req.body) || {},
+          adminUid: req.verifiedUser!.uid,
+          adminEmail: req.verifiedUser!.email,
+        });
+        res.json({ settings });
+      } catch (error) {
+        handleRouteError(res, error, 'Failed to update platform settings.');
+      }
+    }
+  );
 
   app.get('/api/workspace/username-check', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -2038,12 +2075,39 @@ async function ensureCreditSystemSchema(): Promise<void> {
   }
 }
 
+async function ensureSettingsSchema(): Promise<void> {
+  try {
+    await db.execute(sql`
+      ALTER TABLE users
+      ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '{}'::jsonb
+    `);
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS system_settings (
+        id TEXT PRIMARY KEY,
+        website_moderation_required BOOLEAN NOT NULL DEFAULT TRUE,
+        referral_bonus_credits INTEGER NOT NULL DEFAULT 50,
+        points_per_visit INTEGER NOT NULL DEFAULT 10,
+        blocked_domains JSONB NOT NULL DEFAULT '[]'::jsonb,
+        maintenance_mode BOOLEAN NOT NULL DEFAULT FALSE,
+        maintenance_message TEXT NOT NULL DEFAULT '',
+        updated_by TEXT,
+        updated_by_email TEXT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    console.log('[schema] user settings & system_settings migration completed.');
+  } catch (err) {
+    console.error('[schema] Failed to ensure settings schema:', err);
+  }
+}
+
 async function startServer() {
   const app = createApp();
   const httpServer = http.createServer(app);
 
   await ensureMultiEntitlementsSchema();
   await ensureCreditSystemSchema();
+  await ensureSettingsSchema();
 
   const isProd = process.env.NODE_ENV === 'production';
 

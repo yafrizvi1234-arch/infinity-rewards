@@ -29,6 +29,7 @@ import {
   ManagedLink,
   TARGET_GEO_OPTIONS,
   UserPersonalSmartlink,
+  UserSettings,
 } from '../types';
 import { apiRequest } from '../services/apiClient';
 import { validateAndNormalizeUrl } from '../utils/urlValidator';
@@ -72,6 +73,7 @@ interface AdsterraScreenProps {
   }) => Promise<void>;
   onRefreshBackendStatus?: () => Promise<void>;
   onOpenProModal: () => void;
+  userSettings?: UserSettings;
 }
 
 type BreakdownTab = 'date' | 'placement' | 'domain' | 'country' | 'inventory';
@@ -81,7 +83,26 @@ const RANDOM_PROXY_COUNTRIES = [
   'AT', 'IE', 'BG', 'BR', 'CL', 'DJ', 'HK', 'JP', 'SG', 'MM',
 ] as const;
 
-function pickRandomProxyCountry(): string {
+const TIER1_PROXY_COUNTRIES = ['US', 'GB', 'AE', 'AU', 'CA'] as const;
+
+function pickProxyCountryFromSettings(userSettings?: UserSettings): string {
+  const mode = userSettings?.proxyGeoMode ?? 'tier1';
+  if (mode === 'custom' && Array.isArray(userSettings?.preferredGeos) && userSettings.preferredGeos.length > 0) {
+    const valid = userSettings.preferredGeos
+      .map((c) => {
+        const up = c.trim().toUpperCase();
+        if (up === 'UK') return 'GB';
+        if (up === 'UAE') return 'AE';
+        return up;
+      })
+      .filter((c) => (RANDOM_PROXY_COUNTRIES as readonly string[]).includes(c));
+    if (valid.length > 0) {
+      return valid[Math.floor(Math.random() * valid.length)];
+    }
+  }
+  if (mode === 'tier1') {
+    return TIER1_PROXY_COUNTRIES[Math.floor(Math.random() * TIER1_PROXY_COUNTRIES.length)];
+  }
   return RANDOM_PROXY_COUNTRIES[
     Math.floor(Math.random() * RANDOM_PROXY_COUNTRIES.length)
   ];
@@ -170,6 +191,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
   onPublishToCommunity,
   onRefreshBackendStatus,
   onOpenProModal,
+  userSettings,
 }) => {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [connectSmartlinkUrlInput, setConnectSmartlinkUrlInput] = useState('');
@@ -374,7 +396,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
     setFeedback(null);
     setVisitingUrl(targetUrl);
 
-    const randomCountry = pickRandomProxyCountry();
+    const randomCountry = pickProxyCountryFromSettings(userSettings);
 
     try {
       const res = await apiRequest<{
@@ -742,6 +764,65 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       {/* TAB: Stats */}
       {sectionTab === 'stats' && (
         <div className="space-y-4">
+      {hasBackendKey && userSettings && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="rounded-2xl border border-[#00FF87]/30 bg-[#050817]/80 p-3.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-200">Daily USD Goal</span>
+              <span className="font-mono-num font-bold text-[#00FF87]">
+                {formatUsd(periods.today.revenue, 2)} / ${userSettings.dailyGoalUsd.toFixed(2)}
+              </span>
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#00FF87] via-[#00F5FF] to-[#B84DFF] transition-all"
+                style={{
+                  width: `${Math.min(
+                    100,
+                    userSettings.dailyGoalUsd > 0
+                      ? (periods.today.revenue / userSettings.dailyGoalUsd) * 100
+                      : 0
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-white/10 bg-[#050817]/80 p-3.5">
+            {(() => {
+              const liveCpm =
+                periods.today.impressions > 0 ? periods.today.cpm : periods.last7d.cpm;
+              const hasImpr =
+                periods.today.impressions > 0 || periods.last7d.impressions > 0;
+              const isLowCpm = hasImpr && liveCpm < userSettings.lowCpmWarningUsd;
+              return (
+                <div className="flex h-full items-center justify-between gap-2 text-xs">
+                  <div>
+                    <p className="font-semibold text-slate-200">CPM Health Monitor</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      Threshold: ${userSettings.lowCpmWarningUsd.toFixed(2)}
+                    </p>
+                  </div>
+                  <span
+                    className={`font-mono-num rounded-xl border px-2.5 py-1 text-xs font-bold ${
+                      isLowCpm
+                        ? 'border-[#FFB800]/55 bg-[#FFB800]/15 text-[#FFD166]'
+                        : 'border-[#00F5FF]/45 bg-[#00F5FF]/15 text-[#00F5FF]'
+                    }`}
+                  >
+                    {hasImpr
+                      ? isLowCpm
+                        ? `Low CPM ($${liveCpm.toFixed(2)})`
+                        : `Healthy ($${liveCpm.toFixed(2)})`
+                      : 'No data yet'}
+                  </span>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
       {/* Period Comparison Strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="neon-card-green rounded-2xl p-4">

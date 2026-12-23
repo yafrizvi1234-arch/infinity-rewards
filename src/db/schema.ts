@@ -9,6 +9,7 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core';
+import type { UserSettings } from '../types.ts';
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -33,6 +34,7 @@ export const users = pgTable('users', {
   followersCount: integer('followers_count').notNull().default(0),
   followingCount: integer('following_count').notNull().default(0),
   isDiscoverable: boolean('is_discoverable').notNull().default(true),
+  settings: jsonb('settings').$type<Partial<UserSettings>>().notNull().default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -310,4 +312,17 @@ export const proxyConnectivityLogs = pgTable('proxy_connectivity_logs', {
   errorMessage: text('error_message'),
   complianceNote: text('compliance_note').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const systemSettings = pgTable('system_settings', {
+  id: text('id').primaryKey(),
+  websiteModerationRequired: boolean('website_moderation_required').notNull().default(true),
+  referralBonusCredits: integer('referral_bonus_credits').notNull().default(50),
+  pointsPerVisit: integer('points_per_visit').notNull().default(10),
+  blockedDomains: jsonb('blocked_domains').$type<string[]>().notNull().default([]),
+  maintenanceMode: boolean('maintenance_mode').notNull().default(false),
+  maintenanceMessage: text('maintenance_message').notNull().default(''),
+  updatedBy: text('updated_by'),
+  updatedByEmail: text('updated_by_email'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

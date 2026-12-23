@@ -11,6 +11,7 @@ interface LeaderboardScreenProps {
   totalVisits: number;
   visitedToday: number;
   followedUserIds: string[];
+  anonymousLeaderboard?: boolean;
   onToggleFollow: (userId: string) => void;
 }
 
@@ -24,6 +25,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
   totalVisits,
   visitedToday,
   followedUserIds,
+  anonymousLeaderboard = false,
   onToggleFollow,
 }) => {
   const [timeframe, setTimeframe] = useState<Timeframe>('weekly');
@@ -148,7 +150,14 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
               accent={profile.activeAccent}
             />
             <div>
-              <p className="text-sm font-bold text-white">You</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-bold text-white">You</p>
+                {anonymousLeaderboard && (
+                  <span className="rounded-md border border-[#B84DFF]/50 bg-[#B84DFF]/20 px-2 py-0.5 text-[10px] font-bold text-[#E9D5FF]">
+                    Anonymous Mode ON
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-slate-300">
                 {myStanding.visitsCount} visits · {myStanding.handle}
               </p>

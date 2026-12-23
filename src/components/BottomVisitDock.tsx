@@ -6,7 +6,7 @@ import {
   ShieldCheck, SkipForward, Sparkles, Timer, Users, Wifi, X,
 } from 'lucide-react';
 import { clampSafeCooldownSec, formatCooldownDuration } from '../services/linkService';
-import { ManagedLink, VisitMode, VisitTab } from '../types';
+import { ManagedLink, VisitMode, VisitPacingMode, VisitTab } from '../types';
 
 export interface AutoVisitQueueItem {
   id: string; title: string; url: string; domain: string; category: string;
@@ -27,6 +27,8 @@ interface BottomVisitDockProps {
   cooldowns: Record<string, number>;
   nowMs: number;
   visitorGeoCode?: string;
+  visitPacing?: VisitPacingMode;
+  autoSkipSlowLinks?: boolean;
   onChangeVisitMode?: (mode: VisitMode) => void;
   onCompleteLinkVisit: (item: AutoVisitQueueItem, dwellSec?: number) => Promise<void>;
   onOpenProLocked: () => void;
@@ -61,10 +63,11 @@ function randomInt(min: number, max: number): number {
 function getItemOwnerKey(item: AutoVisitQueueItem): string {
   return item.managedLink?.ownerId || `slot_${item.id}`;
 }
-function buildStaggerSchedule(batchIds: string[]) {
+function buildStaggerSchedule(batchIds: string[], visitPacing: VisitPacingMode = 'normal') {
   const openAtMsById: Record<string, number> = {};
   const dwellSecById: Record<string, number> = {};
-  if (batchIds.length === 0) return { openAtMsById, dwellSecById, cycleDurationSec: DWELL_MIN_SEC };
+  const safeExtraSec = visitPacing === 'safe' ? 6 : 0;
+  if (batchIds.length === 0) return { openAtMsById, dwellSecById, cycleDurationSec: DWELL_MIN_SEC + safeExtraSec };
   let cumulativeMs = 0; let prevGapMs = 0;
   batchIds.forEach((id, idx) => {
     if (idx === 0) { openAtMsById[id] = 0; return; }
@@ -77,14 +80,14 @@ function buildStaggerSchedule(batchIds: string[]) {
   if (batchIds.length === 1) {
     const singleDwell = randomInt(DWELL_MIN_SEC, DWELL_MAX_SEC);
     dwellSecById[batchIds[0]] = singleDwell;
-    return { openAtMsById, dwellSecById, cycleDurationSec: singleDwell };
+    return { openAtMsById, dwellSecById, cycleDurationSec: singleDwell + safeExtraSec };
   }
   const lastOpenSec = Math.ceil(cumulativeMs / 1000);
   const postLastDwellSec = randomInt(DWELL_MIN_SEC, DWELL_MAX_SEC);
-  const cycleDurationSec = lastOpenSec + postLastDwellSec;
+  const cycleDurationSec = lastOpenSec + postLastDwellSec + safeExtraSec;
   for (const id of batchIds) {
     const openSec = Math.floor((openAtMsById[id] ?? 0) / 1000);
-    dwellSecById[id] = Math.max(DWELL_MIN_SEC, cycleDurationSec - openSec);
+    dwellSecById[id] = Math.min(DWELL_MAX_SEC, Math.max(DWELL_MIN_SEC, cycleDurationSec - openSec));
   }
   return { openAtMsById, dwellSecById, cycleDurationSec };
 }
@@ -161,7 +164,7 @@ const ProgressRing: React.FC<{
 export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
   isOpen, links, initialLinkId, preferredBatchIds, sessionNonce,
   isMulti5Active, multi5DaysLeft, visitMode, cooldowns, nowMs,
-  visitorGeoCode = 'XX', onChangeVisitMode, onCompleteLinkVisit,
+  visitorGeoCode = 'XX', visitPacing = 'normal', onChangeVisitMode, onCompleteLinkVisit,
   onOpenProLocked, onClose,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -252,7 +255,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
   }, [getEffectiveCooldownEnd]);
 
   const initializeBatchSchedule = useCallback((batchIds: string[]) => {
-    const schedule = buildStaggerSchedule(batchIds);
+    const schedule = buildStaggerSchedule(batchIds, visitPacing);
     elapsedActiveMsRef.current = 0;
     cycleDurationSecRef.current = schedule.cycleDurationSec;
     openAtMsByIdRef.current = schedule.openAtMsById;
@@ -265,7 +268,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
     const initStates: Record<string, SlotVisitState> = {};
     for (const id of batchIds) initStates[id] = (schedule.openAtMsById[id] ?? 0) === 0 ? 'visiting' : 'queued';
     setSlotStates(initStates);
-  }, []);
+  }, [visitPacing]);
 
   useEffect(() => {
     sessionTokenRef.current += 1;
@@ -720,7 +723,11 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
-                        <span className="inline-flex items-center gap-1.5"><Timer className="h-3 w-3 text-[#C084FC]" />Dwell window 20–35s · server-side fetch</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Timer className="h-3 w-3 text-[#C084FC]" />
+                          Dwell window 20–35s · server-side fetch
+                          {visitPacing === 'safe' ? ' · Safe Pacing (+6s)' : ''}
+                        </span>
                         <span className="font-mono-num inline-flex items-center gap-1.5 text-slate-300"><Clock className="h-3 w-3 text-[#00F5FF]" />{itemIsProcessing ? 'Finalizing…' : `${remainingSec}s remaining`}</span>
                       </div>
                     </div>

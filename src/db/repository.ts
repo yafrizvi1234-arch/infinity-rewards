@@ -16,9 +16,16 @@ import {
   paymentConfig,
   paymentRequests,
   referrals,
+  systemSettings,
   users,
   userSmartlinks,
 } from './schema.ts';
+import {
+  type AdminSystemSettings,
+  DEFAULT_ADMIN_SYSTEM_SETTINGS,
+  DEFAULT_USER_SETTINGS,
+  type UserSettings,
+} from '../types.ts';
 
 export class DomainError extends Error {
   statusCode: number;
@@ -201,6 +208,244 @@ async function ensureUserReferralCode(
   return buildReferralCodeCandidate();
 }
 
+function sanitizeBlockedDomains(raw: unknown): string[] {
+  const arr = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(/[\n,]+/)
+      : [];
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  for (const item of arr) {
+    if (typeof item !== 'string') continue;
+    const host = item
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/^www\./, '')
+      .split('/')[0]
+      .replace(/[^a-z0-9.-]/g, '')
+      .slice(0, 120);
+    if (!host || !host.includes('.') || seen.has(host)) continue;
+    seen.add(host);
+    cleaned.push(host);
+    if (cleaned.length >= 50) break;
+  }
+  return cleaned;
+}
+
+const VALID_GEO_SET = new Set(['US', 'GB', 'AE', 'AU', 'CA', 'DE', 'NL', 'SE', 'NZ', 'BE', 'AT', 'IE', 'BR', 'HK', 'JP', 'SG']);
+
+export function sanitizeUserSettings(raw: unknown): UserSettings {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const proxyGeoMode =
+    obj.proxyGeoMode === 'global' || obj.proxyGeoMode === 'custom' || obj.proxyGeoMode === 'tier1'
+      ? obj.proxyGeoMode
+      : DEFAULT_USER_SETTINGS.proxyGeoMode;
+
+  const rawGeos = Array.isArray(obj.preferredGeos) ? obj.preferredGeos : DEFAULT_USER_SETTINGS.preferredGeos;
+  const preferredGeos: string[] = [];
+  const seenGeos = new Set<string>();
+  for (const g of rawGeos) {
+    if (typeof g !== 'string') continue;
+    let code = g.trim().toUpperCase();
+    if (code === 'UK') code = 'GB';
+    if (code === 'UAE') code = 'AE';
+    if (!VALID_GEO_SET.has(code) || seenGeos.has(code)) continue;
+    seenGeos.add(code);
+    preferredGeos.push(code);
+    if (preferredGeos.length >= 10) break;
+  }
+
+  const deviceProfile =
+    obj.deviceProfile === 'mobile' || obj.deviceProfile === 'desktop' || obj.deviceProfile === 'mixed'
+      ? obj.deviceProfile
+      : DEFAULT_USER_SETTINGS.deviceProfile;
+
+  const visitPacing =
+    obj.visitPacing === 'safe' || obj.visitPacing === 'normal'
+      ? obj.visitPacing
+      : DEFAULT_USER_SETTINGS.visitPacing;
+
+  const minCreditsRaw = Number(obj.minCreditsToKeepLive);
+  const minCreditsToKeepLive = Number.isFinite(minCreditsRaw)
+    ? Math.max(0, Math.min(1000, Math.floor(minCreditsRaw)))
+    : DEFAULT_USER_SETTINGS.minCreditsToKeepLive;
+
+  const dailyGoalRaw = Number(obj.dailyGoalUsd);
+  const dailyGoalUsd = Number.isFinite(dailyGoalRaw)
+    ? Number(Math.max(0.1, Math.min(10000, dailyGoalRaw)).toFixed(2))
+    : DEFAULT_USER_SETTINGS.dailyGoalUsd;
+
+  const lowCpmRaw = Number(obj.lowCpmWarningUsd);
+  const lowCpmWarningUsd = Number.isFinite(lowCpmRaw)
+    ? Number(Math.max(0.01, Math.min(500, lowCpmRaw)).toFixed(2))
+    : DEFAULT_USER_SETTINGS.lowCpmWarningUsd;
+
+  return {
+    proxyGeoMode,
+    preferredGeos: preferredGeos.length > 0 ? preferredGeos : DEFAULT_USER_SETTINGS.preferredGeos,
+    deviceProfile,
+    visitPacing,
+    pauseLinksWhenLowCredits:
+      typeof obj.pauseLinksWhenLowCredits === 'boolean'
+        ? obj.pauseLinksWhenLowCredits
+        : DEFAULT_USER_SETTINGS.pauseLinksWhenLowCredits,
+    minCreditsToKeepLive,
+    autoSkipSlowLinks:
+      typeof obj.autoSkipSlowLinks === 'boolean'
+        ? obj.autoSkipSlowLinks
+        : DEFAULT_USER_SETTINGS.autoSkipSlowLinks,
+    autoPublishSmartlinks:
+      typeof obj.autoPublishSmartlinks === 'boolean'
+        ? obj.autoPublishSmartlinks
+        : DEFAULT_USER_SETTINGS.autoPublishSmartlinks,
+    anonymousLeaderboard:
+      typeof obj.anonymousLeaderboard === 'boolean'
+        ? obj.anonymousLeaderboard
+        : DEFAULT_USER_SETTINGS.anonymousLeaderboard,
+    dailyGoalUsd,
+    lowCpmWarningUsd,
+    alertLowCredits:
+      typeof obj.alertLowCredits === 'boolean'
+        ? obj.alertLowCredits
+        : DEFAULT_USER_SETTINGS.alertLowCredits,
+    alertMulti5Expiry:
+      typeof obj.alertMulti5Expiry === 'boolean'
+        ? obj.alertMulti5Expiry
+        : DEFAULT_USER_SETTINGS.alertMulti5Expiry,
+    alertPaymentUpdates:
+      typeof obj.alertPaymentUpdates === 'boolean'
+        ? obj.alertPaymentUpdates
+        : DEFAULT_USER_SETTINGS.alertPaymentUpdates,
+  };
+}
+
+export async function getSystemSettings(): Promise<AdminSystemSettings> {
+  try {
+    const rows = await db
+      .select()
+      .from(systemSettings)
+      .where(eq(systemSettings.id, 'default'))
+      .limit(1);
+
+    if (rows.length === 0) {
+      return DEFAULT_ADMIN_SYSTEM_SETTINGS;
+    }
+    const row = rows[0];
+    return {
+      id: 'default',
+      websiteModerationRequired: row.websiteModerationRequired,
+      referralBonusCredits: Math.max(1, Math.min(500, row.referralBonusCredits ?? 50)),
+      pointsPerVisit: Math.max(1, Math.min(35, row.pointsPerVisit ?? 10)),
+      blockedDomains: Array.isArray(row.blockedDomains) ? row.blockedDomains : [],
+      maintenanceMode: Boolean(row.maintenanceMode),
+      maintenanceMessage: row.maintenanceMessage || '',
+      updatedBy: row.updatedBy ?? undefined,
+      updatedByEmail: row.updatedByEmail ?? undefined,
+      updatedAtMs: row.updatedAt ? row.updatedAt.getTime() : undefined,
+    };
+  } catch {
+    return DEFAULT_ADMIN_SYSTEM_SETTINGS;
+  }
+}
+
+export async function updateSystemSettings(params: {
+  settings: Partial<AdminSystemSettings>;
+  adminUid: string;
+  adminEmail: string;
+}): Promise<AdminSystemSettings> {
+  try {
+    const referralBonusRaw = Number(params.settings.referralBonusCredits);
+    const referralBonusCredits = Number.isFinite(referralBonusRaw)
+      ? Math.max(1, Math.min(500, Math.floor(referralBonusRaw)))
+      : DEFAULT_ADMIN_SYSTEM_SETTINGS.referralBonusCredits;
+
+    const pointsPerVisitRaw = Number(params.settings.pointsPerVisit);
+    const pointsPerVisit = Number.isFinite(pointsPerVisitRaw)
+      ? Math.max(1, Math.min(35, Math.floor(pointsPerVisitRaw)))
+      : DEFAULT_ADMIN_SYSTEM_SETTINGS.pointsPerVisit;
+
+    const websiteModerationRequired =
+      typeof params.settings.websiteModerationRequired === 'boolean'
+        ? params.settings.websiteModerationRequired
+        : DEFAULT_ADMIN_SYSTEM_SETTINGS.websiteModerationRequired;
+
+    const blockedDomains = sanitizeBlockedDomains(params.settings.blockedDomains);
+    const maintenanceMode = Boolean(params.settings.maintenanceMode);
+    const maintenanceMessage = String(params.settings.maintenanceMessage || '')
+      .trim()
+      .slice(0, 240);
+    const now = new Date();
+
+    await db
+      .insert(systemSettings)
+      .values({
+        id: 'default',
+        websiteModerationRequired,
+        referralBonusCredits,
+        pointsPerVisit,
+        blockedDomains,
+        maintenanceMode,
+        maintenanceMessage,
+        updatedBy: params.adminUid,
+        updatedByEmail: params.adminEmail.slice(0, 120),
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: systemSettings.id,
+        set: {
+          websiteModerationRequired,
+          referralBonusCredits,
+          pointsPerVisit,
+          blockedDomains,
+          maintenanceMode,
+          maintenanceMessage,
+          updatedBy: params.adminUid,
+          updatedByEmail: params.adminEmail.slice(0, 120),
+          updatedAt: now,
+        },
+      });
+
+    return {
+      id: 'default',
+      websiteModerationRequired,
+      referralBonusCredits,
+      pointsPerVisit,
+      blockedDomains,
+      maintenanceMode,
+      maintenanceMessage,
+      updatedBy: params.adminUid,
+      updatedByEmail: params.adminEmail.slice(0, 120),
+      updatedAtMs: now.getTime(),
+    };
+  } catch (error) {
+    wrapDbError(error, 'Failed to update system settings.');
+  }
+}
+
+export async function updateUserSettings(uid: string, rawSettings: unknown): Promise<UserSettings> {
+  try {
+    const clean = sanitizeUserSettings(rawSettings);
+    const now = new Date();
+    const updated = await db
+      .update(users)
+      .set({
+        settings: clean,
+        updatedAt: now,
+      })
+      .where(eq(users.uid, uid))
+      .returning({ uid: users.uid });
+
+    if (updated.length === 0) {
+      throw new DomainError('User workspace not found.', 404);
+    }
+    return clean;
+  } catch (error) {
+    wrapDbError(error, 'Failed to save user settings.');
+  }
+}
+
 function mapUserWorkspace(row: typeof users.$inferSelect) {
   return {
     uid: row.uid,
@@ -219,6 +464,7 @@ function mapUserWorkspace(row: typeof users.$inferSelect) {
     referralCount: row.referralCount ?? 0,
     referralCreditsEarned: row.referralCreditsEarned ?? 0,
     unlockedShopIds: Array.isArray(row.unlockedShopIds) ? row.unlockedShopIds : [],
+    settings: sanitizeUserSettings(row.settings),
     createdAtMs: row.createdAt ? row.createdAt.getTime() : Date.now(),
   };
 }
@@ -329,6 +575,16 @@ async function applyReferralInTx(
 
   const usedCode = (referrer.referralCode || upperCode).slice(0, 32);
 
+  const sysRows = await tx
+    .select({ referralBonusCredits: systemSettings.referralBonusCredits })
+    .from(systemSettings)
+    .where(eq(systemSettings.id, 'default'))
+    .limit(1);
+  const bonusCredits = Math.max(
+    1,
+    Math.min(500, sysRows[0]?.referralBonusCredits ?? REFERRAL_BONUS_CREDITS)
+  );
+
   await tx.insert(referrals).values({
     id: crypto.randomUUID(),
     referrerUid: referrer.uid,
@@ -336,16 +592,16 @@ async function applyReferralInTx(
     referredName: params.referredUser.displayName.slice(0, 50) || 'Member',
     referredUsername: `@${params.referredUser.username}`.slice(0, 32),
     referralCode: usedCode,
-    creditsAwarded: REFERRAL_BONUS_CREDITS,
+    creditsAwarded: bonusCredits,
     createdAt: params.now,
   });
 
   await tx
     .update(users)
     .set({
-      visitCredits: sql`LEAST(1000000, ${users.visitCredits} + ${REFERRAL_BONUS_CREDITS})`,
+      visitCredits: sql`LEAST(1000000, ${users.visitCredits} + ${bonusCredits})`,
       referralCount: sql`LEAST(1000000, ${users.referralCount} + 1)`,
-      referralCreditsEarned: sql`LEAST(1000000, ${users.referralCreditsEarned} + ${REFERRAL_BONUS_CREDITS})`,
+      referralCreditsEarned: sql`LEAST(1000000, ${users.referralCreditsEarned} + ${bonusCredits})`,
       updatedAt: params.now,
     })
     .where(eq(users.uid, referrer.uid));
@@ -355,8 +611,8 @@ async function applyReferralInTx(
       id: crypto.randomUUID(),
       uid: referrer.uid,
       type: 'points',
-      title: `Referral Bonus (+${REFERRAL_BONUS_CREDITS} Credits)`,
-      description: `${params.referredUser.displayName} (@${params.referredUser.username}) joined using your referral (+${REFERRAL_BONUS_CREDITS} Visit Credits)`.slice(0, 180),
+      title: `Referral Bonus (+${bonusCredits} Credits)`,
+      description: `${params.referredUser.displayName} (@${params.referredUser.username}) joined using your referral (+${bonusCredits} Visit Credits)`.slice(0, 180),
       category: 'Referral',
       pointsDelta: 0,
       targetId: params.referredUser.uid,
@@ -367,7 +623,7 @@ async function applyReferralInTx(
       uid: params.referredUser.uid,
       type: 'points',
       title: 'Referral Applied',
-      description: `Joined via @${referrer.username}'s referral (+${REFERRAL_BONUS_CREDITS} credits awarded to referrer)`.slice(0, 180),
+      description: `Joined via @${referrer.username}'s referral (+${bonusCredits} credits awarded to referrer)`.slice(0, 180),
       category: 'Referral',
       pointsDelta: 0,
       targetId: referrer.uid,
@@ -378,7 +634,7 @@ async function applyReferralInTx(
   return {
     referrerUid: referrer.uid,
     referrerUsername: referrer.username,
-    bonusCredits: REFERRAL_BONUS_CREDITS,
+    bonusCredits,
   };
 }
 
@@ -736,8 +992,18 @@ export async function recordVerifiedVisit(params: {
         throw new DomainError('Self-visits are not eligible for points.', 400);
       }
 
+      const sysRows = await tx
+        .select({ pointsPerVisit: systemSettings.pointsPerVisit })
+        .from(systemSettings)
+        .where(eq(systemSettings.id, 'default'))
+        .limit(1);
+      const effectivePoints = Math.min(
+        35,
+        Math.max(1, Math.floor(sysRows[0]?.pointsPerVisit ?? boundedPoints))
+      );
+
       const u = userRows[0];
-      const nextPoints = Math.min(1000000, u.totalPoints + boundedPoints);
+      const nextPoints = Math.min(1000000, u.totalPoints + effectivePoints);
       const nextVisits = Math.min(1000000, u.totalVisits + 1);
       const nextSuccessful = Math.min(1000000, u.successfulVisits + 1);
       const nextToday = Math.min(10000, u.visitedToday + 1);
@@ -932,7 +1198,7 @@ export async function toggleFollow(params: {
   }
 }
 
-export async function getPublicProfiles() {
+export async function getPublicProfiles(viewerUid?: string) {
   try {
     const rows = await db
       .select()
@@ -941,19 +1207,24 @@ export async function getPublicProfiles() {
       .orderBy(desc(users.totalPoints))
       .limit(100);
 
-    return rows.map((row) => ({
-      uid: row.uid,
-      username: row.username,
-      displayName: row.displayName,
-      bio: row.bio,
-      photoURL: row.photoUrl || DEFAULT_FALLBACK_AVATAR,
-      specialty: row.specialty,
-      activeAccent: sanitizeAccent(row.activeAccent),
-      totalPoints: row.totalPoints,
-      totalVisits: row.totalVisits,
-      followersCount: row.followersCount,
-      followingCount: row.followingCount,
-    }));
+    return rows.map((row) => {
+      const userSettings = sanitizeUserSettings(row.settings);
+      const shouldMask = userSettings.anonymousLeaderboard && row.uid !== viewerUid;
+      const anonTag = row.uid.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 5) || 'member';
+      return {
+        uid: row.uid,
+        username: shouldMask ? `anon_${anonTag}` : row.username,
+        displayName: shouldMask ? 'Anonymous Member' : row.displayName,
+        bio: shouldMask ? 'Privacy mode active' : row.bio,
+        photoURL: shouldMask ? DEFAULT_FALLBACK_AVATAR : row.photoUrl || DEFAULT_FALLBACK_AVATAR,
+        specialty: row.specialty,
+        activeAccent: sanitizeAccent(row.activeAccent),
+        totalPoints: row.totalPoints,
+        totalVisits: row.totalVisits,
+        followersCount: row.followersCount,
+        followingCount: row.followingCount,
+      };
+    });
   } catch (error) {
     wrapDbError(error, 'Failed to load public profiles.');
   }
@@ -1045,10 +1316,32 @@ export async function getApprovedLinks() {
       .orderBy(desc(links.isHttps), desc(links.updatedAt))
       .limit(200);
 
-    return rows.map((r) => ({
-      ...mapLinkRow(r),
-      status: 'approved' as const,
-    }));
+    const ownerIds = Array.from(new Set(rows.map((r) => r.ownerId)));
+    const pausedOwners = new Set<string>();
+    if (ownerIds.length > 0) {
+      const ownerRows = await db
+        .select({
+          uid: users.uid,
+          visitCredits: users.visitCredits,
+          settings: users.settings,
+        })
+        .from(users)
+        .where(inArray(users.uid, ownerIds));
+
+      for (const owner of ownerRows) {
+        const cfg = sanitizeUserSettings(owner.settings);
+        if (cfg.pauseLinksWhenLowCredits && (owner.visitCredits ?? 0) <= cfg.minCreditsToKeepLive) {
+          pausedOwners.add(owner.uid);
+        }
+      }
+    }
+
+    return rows
+      .filter((r) => !pausedOwners.has(r.ownerId))
+      .map((r) => ({
+        ...mapLinkRow(r),
+        status: 'approved' as const,
+      }));
   } catch (error) {
     wrapDbError(error, 'Failed to load community links.');
   }
@@ -1151,6 +1444,16 @@ export async function submitLink(params: {
     const id = crypto.randomUUID();
     const now = new Date();
 
+    const sysSettings = await getSystemSettings();
+    const submittedHost = validation.domain.toLowerCase().replace(/^www\./, '');
+    if (
+      sysSettings.blockedDomains.some(
+        (blocked) => submittedHost === blocked || submittedHost.endsWith(`.${blocked}`)
+      )
+    ) {
+      throw new DomainError(`Domain "${validation.domain}" is blocked by platform policy.`, 403);
+    }
+
     const dup = await db
       .select({ id: links.id })
       .from(links)
@@ -1178,7 +1481,10 @@ export async function submitLink(params: {
       domain: validation.domain.slice(0, 120),
       isHttps: Boolean(validation.isHttps),
       category: cleanCategory,
-      status: cleanType === 'smartlink' ? 'approved' : 'pending',
+      status:
+        cleanType === 'smartlink' || !sysSettings.websiteModerationRequired
+          ? 'approved'
+          : 'pending',
       cooldownSec,
       targetGeos: safeTargetGeos,
       reportCount: 0,
@@ -1259,6 +1565,16 @@ export async function updateOwnLink(params: {
         throw new DomainError('Another link already uses this destination URL.', 409);
       }
 
+      const sysSettings = await getSystemSettings();
+      const submittedHost = validation.domain!.toLowerCase().replace(/^www\./, '');
+      if (
+        sysSettings.blockedDomains.some(
+          (blocked) => submittedHost === blocked || submittedHost.endsWith(`.${blocked}`)
+        )
+      ) {
+        throw new DomainError(`Domain "${validation.domain}" is blocked by platform policy.`, 403);
+      }
+
       const safeTargetGeos = sanitizeTargetGeos(params.targetGeos ?? existing.targetGeos);
       const safeCooldown = clampSafeCooldownSec(existing.cooldownSec);
 
@@ -1276,7 +1592,10 @@ export async function updateOwnLink(params: {
           category: safeCategory,
           cooldownSec: safeCooldown,
           targetGeos: safeTargetGeos,
-          status: cleanType === 'smartlink' ? 'approved' : 'pending',
+          status:
+            cleanType === 'smartlink' || !sysSettings.websiteModerationRequired
+              ? 'approved'
+              : 'pending',
           updatedAt: new Date(),
         })
         .where(eq(links.id, params.linkId));

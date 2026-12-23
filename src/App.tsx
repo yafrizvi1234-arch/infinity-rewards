@@ -15,13 +15,14 @@ import { LinkManagerScreen } from './components/LinkManagerScreen';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProfileScreen } from './components/ProfileScreen';
+import { SettingsScreen } from './components/SettingsScreen';
 import { ShopScreen } from './components/ShopScreen';
 import { TopNav } from './components/TopNav';
 import { VerifyEmailScreen } from './components/VerifyEmailScreen';
 import { VisitModal } from './components/VisitModal';
 import { DEFAULT_APP_STATE } from './data/demoData';
 import { auth } from './firebase';
-import { logoutUser } from './services/authService';
+import { logoutUser, requestPasswordReset } from './services/authService';
 import {
   DEFAULT_SPAM_COOLDOWN_SEC,
   checkIsAdminUser,
@@ -69,6 +70,7 @@ import {
 import {
   captureReferralFromUrl,
   claimReferralCodeSecure,
+  fetchSystemSettings,
   loadOrCreateUserWorkspace,
   recordVerifiedVisit,
   sanitizeDisplayName,
@@ -78,15 +80,20 @@ import {
   subscribeToUserFollows,
   toggleFollowSecure,
   unlockShopPerkSecure,
+  updateAdminSystemSettingsSecure,
   updateUserProfileSecure,
+  updateUserSettingsSecure,
 } from './services/userWorkspaceService';
 import {
   ActivityRecord,
+  AdminSystemSettings,
   AdsterraBackendStatus,
   AdsterraDatePreset,
   AdsterraIntegrationRecord,
   AppPersistedState,
+  DEFAULT_ADMIN_SYSTEM_SETTINGS,
   DEFAULT_TIER1_TARGET_GEOS,
+  DEFAULT_USER_SETTINGS,
   FollowRelation,
   LinkReportRecord,
   LinkVisitRecord,
@@ -104,6 +111,7 @@ import {
   SuggestedUser,
   UserPersonalSmartlink,
   UserProfileData,
+  UserSettings,
   VisitMode,
   VisitTab,
 } from './types';
@@ -119,6 +127,7 @@ const VALID_SCREENS: MainScreen[] = [
   'adsterra',
   'profile',
   'links',
+  'settings',
   'admin',
 ];
 
@@ -289,6 +298,10 @@ export default function App() {
   const [personalSmartlinks, setPersonalSmartlinks] = useState<UserPersonalSmartlink[]>([]);
   const [personalSmartlinksHydrated, setPersonalSmartlinksHydrated] = useState<boolean>(false);
   const [visitorGeoCode, setVisitorGeoCode] = useState<string>('XX');
+  const [userSettings, setUserSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
+  const [systemSettings, setSystemSettings] = useState<AdminSystemSettings>(
+    DEFAULT_ADMIN_SYSTEM_SETTINGS
+  );
 
   const [previousScreen, setPreviousScreen] = useState<MainScreen>('home');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -438,6 +451,8 @@ export default function App() {
         setAdsterraIntegration(null);
         setAdsterraBackendStatus(DEFAULT_BACKEND_STATUS);
         setPersonalSmartlinks([]);
+        setUserSettings(DEFAULT_USER_SETTINGS);
+        setSystemSettings(DEFAULT_ADMIN_SYSTEM_SETTINGS);
         setVisitMode('single');
         autoEnabledMultiRef.current = false;
         setIsMenuOpen(false);
@@ -492,6 +507,8 @@ export default function App() {
       setAdsterraIntegration(null);
       setAdsterraBackendStatus(DEFAULT_BACKEND_STATUS);
       setPersonalSmartlinks([]);
+      setUserSettings(DEFAULT_USER_SETTINGS);
+      setSystemSettings(DEFAULT_ADMIN_SYSTEM_SETTINGS);
       setVisitMode('single');
       setWorkspaceReady(false);
       return;
@@ -553,6 +570,7 @@ export default function App() {
             email: authUser.email,
           },
         }));
+        setUserSettings(remote.settings ?? DEFAULT_USER_SETTINGS);
         setWorkspaceReady(true);
       })
       .catch((err) => {
@@ -689,6 +707,14 @@ export default function App() {
       })
       .catch(() => {
         if (!cancelled) setAdsterraBackendStatus(DEFAULT_BACKEND_STATUS);
+      });
+
+    fetchSystemSettings()
+      .then((cfg) => {
+        if (!cancelled) setSystemSettings(cfg);
+      })
+      .catch(() => {
+        if (!cancelled) setSystemSettings(DEFAULT_ADMIN_SYSTEM_SETTINGS);
       });
 
     return () => {
@@ -1466,7 +1492,8 @@ export default function App() {
       !isEmailVerified ||
       !workspaceReady ||
       !myLinksHydrated ||
-      !personalSmartlinksHydrated
+      !personalSmartlinksHydrated ||
+      !userSettings.autoPublishSmartlinks
     ) {
       return;
     }
@@ -1494,6 +1521,7 @@ export default function App() {
     myLinksHydrated,
     personalSmartlinks,
     personalSmartlinksHydrated,
+    userSettings.autoPublishSmartlinks,
     workspaceReady,
   ]);
 
@@ -1778,6 +1806,28 @@ export default function App() {
     setToastMessage('Local queue & UI preferences reset');
   };
 
+  const handleSaveUserSettings = async (next: UserSettings) => {
+    if (!authUser) return;
+    const saved = await updateUserSettingsSecure(next);
+    setUserSettings(saved);
+    setToastMessage('Settings saved to cloud workspace');
+  };
+
+  const handleSaveAdminSystemSettings = async (next: AdminSystemSettings) => {
+    if (!authUser || !isAdmin) return;
+    const saved = await updateAdminSystemSettingsSecure(next);
+    setSystemSettings(saved);
+    setToastMessage('Platform admin rules updated');
+  };
+
+  const handleSendPasswordReset = async () => {
+    if (!authUser?.email) {
+      throw new Error('No email address is linked to this account.');
+    }
+    await requestPasswordReset(authUser.email);
+    setToastMessage(`Password reset email sent to ${authUser.email}`);
+  };
+
   const handleLogout = async () => {
     try {
       await logoutUser();
@@ -2050,6 +2100,7 @@ export default function App() {
         activeScreen={state.activeScreen}
         onOpenMenu={() => setIsMenuOpen(true)}
         onOpenNotifications={() => setIsNotificationsOpen(true)}
+        onOpenSettings={() => navigateTo('settings')}
         onOpenProfile={() => navigateTo('profile')}
         onNavigateHome={() => navigateTo('home')}
       />
@@ -2110,6 +2161,19 @@ export default function App() {
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
+            </div>
+          )}
+
+          {systemSettings.maintenanceMode && (
+            <div
+              role="status"
+              className="mb-5 flex items-center gap-2.5 rounded-2xl border border-[#FFB800]/45 bg-[#FFB800]/12 px-4 py-3 text-xs text-[#FFE599]"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 text-[#FFB800]" />
+              <span>
+                {systemSettings.maintenanceMessage ||
+                  'Platform maintenance in progress. Some actions may temporarily queue.'}
+              </span>
             </div>
           )}
 
@@ -2283,6 +2347,7 @@ export default function App() {
                   visitedToday={state.visitedToday}
                   publicProfiles={publicProfiles}
                   followedUserIds={state.followedUserIds}
+                  anonymousLeaderboard={userSettings.anonymousLeaderboard}
                   onToggleFollow={handleToggleFollowById}
                 />
               )}
@@ -2323,6 +2388,7 @@ export default function App() {
                   onPublishToCommunity={handlePublishSmartlinkToCommunity}
                   onRefreshBackendStatus={refreshAdsterraBackendStatus}
                   onOpenProModal={() => openCheckoutModal('multi_5')}
+                  userSettings={userSettings}
                 />
               )}
 
@@ -2354,6 +2420,26 @@ export default function App() {
                   onSaveProfile={handleSaveProfile}
                   onAvatarUploadToast={(msg) => setToastMessage(msg)}
                   onToggleFollowTarget={handleToggleFollowTarget}
+                  onLogout={handleLogout}
+                />
+              )}
+
+              {state.activeScreen === 'settings' && (
+                <SettingsScreen
+                  isAdmin={isAdmin}
+                  userEmail={authUser.email}
+                  userSettings={userSettings}
+                  systemSettings={systemSettings}
+                  activities={activities}
+                  myLinkVisits={myLinkVisits}
+                  onBack={() =>
+                    navigateTo(previousScreen === 'settings' ? 'home' : previousScreen)
+                  }
+                  onSaveUserSettings={handleSaveUserSettings}
+                  onSaveAdminSystemSettings={handleSaveAdminSystemSettings}
+                  onSendPasswordReset={handleSendPasswordReset}
+                  onResetLocalPrefs={handleResetUiPrefs}
+                  onOpenAdminPanel={() => navigateTo('admin')}
                   onLogout={handleLogout}
                 />
               )}
@@ -2424,6 +2510,8 @@ export default function App() {
         cooldowns={state.cooldowns}
         nowMs={nowMs}
         visitorGeoCode={visitorGeoCode}
+        visitPacing={userSettings.visitPacing}
+        autoSkipSlowLinks={userSettings.autoSkipSlowLinks}
         onChangeVisitMode={(mode) => {
           if (mode === 'multi' && !isMulti5Active) {
             openCheckoutModal('multi_5');

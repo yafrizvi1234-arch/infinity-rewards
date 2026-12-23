@@ -5,6 +5,7 @@ export type MainScreen =
   | 'adsterra'
   | 'profile'
   | 'links'
+  | 'settings'
   | 'admin';
 
 export type VisitTab = 'smartlink' | 'website';
@@ -488,3 +489,64 @@ export interface AppPersistedState {
   profile: UserProfileData;
   skippedOffsets: Record<VisitTab, number>;
 }
+
+export type ProxyGeoMode = 'tier1' | 'global' | 'custom';
+export type ProxyDeviceProfile = 'mixed' | 'mobile' | 'desktop';
+export type VisitPacingMode = 'safe' | 'normal';
+
+export interface UserSettings {
+  proxyGeoMode: ProxyGeoMode;
+  preferredGeos: string[];
+  deviceProfile: ProxyDeviceProfile;
+  visitPacing: VisitPacingMode;
+  pauseLinksWhenLowCredits: boolean;
+  minCreditsToKeepLive: number;
+  autoSkipSlowLinks: boolean;
+  autoPublishSmartlinks: boolean;
+  anonymousLeaderboard: boolean;
+  dailyGoalUsd: number;
+  lowCpmWarningUsd: number;
+  alertLowCredits: boolean;
+  alertMulti5Expiry: boolean;
+  alertPaymentUpdates: boolean;
+}
+
+export const DEFAULT_USER_SETTINGS: UserSettings = {
+  proxyGeoMode: 'tier1',
+  preferredGeos: ['US', 'GB', 'AE', 'AU', 'CA'],
+  deviceProfile: 'mixed',
+  visitPacing: 'normal',
+  pauseLinksWhenLowCredits: false,
+  minCreditsToKeepLive: 0,
+  autoSkipSlowLinks: true,
+  autoPublishSmartlinks: true,
+  anonymousLeaderboard: false,
+  dailyGoalUsd: 2.0,
+  lowCpmWarningUsd: 0.4,
+  alertLowCredits: true,
+  alertMulti5Expiry: true,
+  alertPaymentUpdates: true,
+};
+
+export interface AdminSystemSettings {
+  id: 'default';
+  websiteModerationRequired: boolean;
+  referralBonusCredits: number;
+  pointsPerVisit: number;
+  blockedDomains: string[];
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  updatedBy?: string;
+  updatedByEmail?: string;
+  updatedAtMs?: number;
+}
+
+export const DEFAULT_ADMIN_SYSTEM_SETTINGS: AdminSystemSettings = {
+  id: 'default',
+  websiteModerationRequired: true,
+  referralBonusCredits: 50,
+  pointsPerVisit: 10,
+  blockedDomains: [],
+  maintenanceMode: false,
+  maintenanceMessage: '',
+};

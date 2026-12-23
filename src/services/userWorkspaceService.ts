@@ -3,10 +3,12 @@ import { DEFAULT_APP_STATE, USER_AVATAR } from '../data/demoData';
 import { auth } from '../firebase';
 import {
   ActivityRecord,
+  AdminSystemSettings,
   FollowRelation,
   PublicProfile,
   ReferralRecord,
   UserProfileData,
+  UserSettings,
   VisitLinkItem,
 } from '../types';
 import {
@@ -32,6 +34,7 @@ export interface FirestoreUserWorkspace {
   referralCount?: number;
   referralCreditsEarned?: number;
   unlockedShopIds: string[];
+  settings?: UserSettings;
   createdAtMs: number | null;
 }
 
@@ -406,6 +409,30 @@ export function subscribeToMyReferrals(
     onError,
     25000
   );
+}
+
+export async function updateUserSettingsSecure(settings: UserSettings): Promise<UserSettings> {
+  const res = await apiRequest<{ settings: UserSettings }>('/api/workspace/settings', {
+    method: 'PUT',
+    body: { settings },
+  });
+  emitSyncTopics('profiles', 'links-approved');
+  return res.settings;
+}
+
+export async function fetchSystemSettings(): Promise<AdminSystemSettings> {
+  const res = await apiRequest<{ settings: AdminSystemSettings }>('/api/settings/system');
+  return res.settings;
+}
+
+export async function updateAdminSystemSettingsSecure(
+  settings: AdminSystemSettings
+): Promise<AdminSystemSettings> {
+  const res = await apiRequest<{ settings: AdminSystemSettings }>('/api/admin/settings/system', {
+    method: 'PUT',
+    body: { settings },
+  });
+  return res.settings;
 }
 
 export { DEFAULT_APP_STATE };
