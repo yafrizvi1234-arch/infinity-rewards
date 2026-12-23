@@ -171,6 +171,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onOpenAdminPanel,
   onPublishToCommunity,
 }) => {
+  const [homeSection, setHomeSection] = useState<'exchange' | 'browse' | 'invite' | 'members' | 'history'>('exchange');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [selectedGeoFilter, setSelectedGeoFilter] = useState<string>('ALL');
@@ -406,36 +407,33 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Compact Header */}
-      <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="neon-text-spectrum text-xs font-bold tracking-wider">INFINITY REWARDS</p>
-          <h1 className="font-display mt-0.5 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-            Dashboard
-          </h1>
-        </div>
+    <div className="space-y-4">
+      {/* Header */}
+      <section className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display neon-text-spectrum text-2xl font-extrabold tracking-tight sm:text-3xl">
+          Home
+        </h1>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onOpenAdsterra}
-            className={`flex min-h-[40px] items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all ${
+            className={`flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
               hasAdsterraApiKey || isAdsterraConnected
-                ? 'border-[#00FF87]/55 bg-[#00FF87]/15 text-[#00FF87] shadow-[0_0_16px_-4px_rgba(0,255,135,0.45)] hover:bg-[#00FF87]/25'
-                : 'border-[#B84DFF]/50 bg-gradient-to-r from-[#B84DFF]/25 via-[#FF2E93]/20 to-[#00F5FF]/20 text-white shadow-[0_0_18px_-4px_rgba(184,77,255,0.45)] hover:brightness-110'
+                ? 'border-[#00FF87]/50 bg-[#00FF87]/15 text-[#00FF87]'
+                : 'border-[#B84DFF]/45 bg-[#B84DFF]/15 text-white'
             }`}
           >
-            <Link2 className="h-4 w-4" />
-            <span>{hasAdsterraApiKey || isAdsterraConnected ? 'Adsterra API' : 'Connect Adsterra'}</span>
+            <Link2 className="h-3.5 w-3.5" />
+            <span>Adsterra</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenLinkManager}
-            className="flex min-h-[40px] items-center gap-2 rounded-xl border border-[#00F5FF]/45 bg-[#00F5FF]/14 px-3.5 py-2 text-xs font-semibold text-[#67E8F9] shadow-[0_0_16px_-4px_rgba(0,245,255,0.35)] transition-all hover:bg-[#00F5FF]/24"
+            className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#00F5FF]/45 bg-[#00F5FF]/12 px-3 py-1.5 text-xs font-semibold text-[#67E8F9]"
           >
-            <PlusCircle className="h-4 w-4" />
+            <PlusCircle className="h-3.5 w-3.5" />
             <span>My Links</span>
           </button>
 
@@ -443,10 +441,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <button
               type="button"
               onClick={onOpenBuyCredits}
-              className="flex min-h-[40px] items-center gap-2 rounded-xl border border-[#00FF87]/45 bg-[#00FF87]/12 px-3.5 py-2 text-xs font-semibold text-[#00FF87] shadow-[0_0_16px_-4px_rgba(0,255,135,0.3)] transition-all hover:bg-[#00FF87]/22"
+              className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#00FF87]/45 bg-[#00FF87]/12 px-3 py-1.5 text-xs font-semibold text-[#00FF87]"
             >
-              <Coins className="h-4 w-4" />
-              <span className="font-mono-num">Credits ({visitCredits}) · Buy</span>
+              <Coins className="h-3.5 w-3.5" />
+              <span className="font-mono-num">{visitCredits} CR</span>
             </button>
           )}
 
@@ -454,104 +452,130 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <button
               type="button"
               onClick={onOpenAdminPanel}
-              className="flex min-h-[40px] items-center gap-2 rounded-xl border border-[#FF2E93]/45 bg-[#FF2E93]/15 px-3.5 py-2 text-xs font-semibold text-[#FF8DC7] shadow-[0_0_16px_-4px_rgba(255,46,147,0.38)] transition-all hover:bg-[#FF2E93]/25"
+              className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#FF2E93]/45 bg-[#FF2E93]/15 px-3 py-1.5 text-xs font-semibold text-[#FF8DC7]"
             >
-              <ShieldCheck className="h-4 w-4" />
+              <ShieldCheck className="h-3.5 w-3.5" />
               <span className="font-mono-num">Admin ({adminPendingCount})</span>
             </button>
           )}
         </div>
       </section>
 
-      {/* 5-Tile Multi-Neon KPI Strip */}
+      {/* KPI Strip */}
       <section aria-label="Statistics overview">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
           {statsCards.map((card, idx) => {
             const Icon = card.icon;
             return (
               <div
                 key={card.label}
-                className={`${card.cardClass} rounded-2xl p-4 transition-transform hover:-translate-y-0.5 ${
+                className={`${card.cardClass} rounded-2xl px-3.5 py-3 ${
                   idx === 4 ? 'col-span-2 sm:col-span-1' : ''
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-slate-300">{card.label}</span>
-                  <Icon className={`h-4 w-4 ${card.accent}`} />
+                  <span className="text-[11px] font-medium text-slate-300">{card.label}</span>
+                  <Icon className={`h-3.5 w-3.5 ${card.accent}`} />
                 </div>
-                <p className={`font-mono-num mt-2 text-2xl font-extrabold ${card.valueClass}`}>
+                <p className={`font-mono-num mt-1 text-xl font-extrabold ${card.valueClass}`}>
                   {card.value}
                 </p>
-                <p className="font-mono-num mt-0.5 text-xs text-slate-300/80">{card.sub}</p>
               </div>
             );
           })}
         </div>
       </section>
 
-      {/* Compact Refer & Earn +50 Credits Banner */}
-      <section
-        aria-label="Referral bonus"
-        className="neon-card-green flex flex-col gap-3 rounded-2xl px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+      {/* Feature Tabs */}
+      <nav
+        role="tablist"
+        aria-label="Home sections"
+        className="flex gap-1.5 overflow-x-auto no-scrollbar rounded-2xl border border-white/10 bg-[#050816]/85 p-1.5"
       >
-        <div className="flex min-w-0 items-center gap-3">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#00FF87]/40 bg-[#00FF87]/15 text-[#00FF87]">
-            <Gift className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <p className="text-xs font-bold text-white">
-              Refer &amp; Earn <span className="text-[#00FF87]">+50 Credits</span> per Invite
-            </p>
-            <p className="truncate text-[11px] text-slate-300">
-              Code:{' '}
-              <span className="font-mono-num font-bold text-[#00F5FF]">
-                {referralCode || '---'}
-              </span>{' '}
-              · {referralCount} referred · +{referralCreditsEarned} CR earned
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: 'exchange', label: 'Visit' },
+            { id: 'browse', label: `Links (${filteredDirectoryLinks.length})` },
+            { id: 'invite', label: 'Invite' },
+            { id: 'members', label: `Members (${suggestedUsers.length})` },
+            { id: 'history', label: 'History' },
+          ] as const
+        ).map((tab) => (
           <button
+            key={tab.id}
             type="button"
-            disabled={!referralShareLink}
-            onClick={handleCopyInviteLink}
-            className="flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#00FF87]/45 bg-[#00FF87]/15 px-3 py-1.5 text-xs font-semibold text-[#00FF87] hover:bg-[#00FF87]/25 disabled:opacity-50"
+            role="tab"
+            aria-selected={homeSection === tab.id}
+            onClick={() => setHomeSection(tab.id)}
+            className={`min-h-[40px] shrink-0 rounded-xl px-4 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
+              homeSection === tab.id
+                ? 'border border-[#00F5FF]/55 bg-gradient-to-r from-[#00F5FF]/20 via-[#B84DFF]/20 to-[#FF2E93]/15 text-white'
+                : 'border border-transparent text-slate-400 hover:text-white'
+            }`}
           >
-            {copiedInvite ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-            <span>{copiedInvite ? 'Copied Link!' : 'Copy Invite Link'}</span>
+            {tab.label}
           </button>
-          {onOpenProfile && (
-            <button
-              type="button"
-              onClick={onOpenProfile}
-              className="flex min-h-[36px] items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
-            >
-              <span>Manage</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      </section>
+        ))}
+      </nav>
 
-      {/* Main Workspace: Visit Hub + Next Up */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+      {/* TAB: Invite */}
+      {homeSection === 'invite' && (
         <section
-          aria-label="Visit controls"
-          className="neon-prism-panel rounded-3xl p-5 sm:p-6 xl:col-span-7"
+          aria-label="Referral bonus"
+          className="neon-card-green flex flex-col gap-3 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between"
         >
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="font-display neon-text-spectrum text-lg font-extrabold">
-                Mutual Exchange Ring
-              </h2>
-              <p className="text-xs text-slate-300">
-                {isMulti5Active && visitMode === 'multi'
-                  ? 'Visits 5 other members concurrently · Own links hidden'
-                  : 'Round-robin auto-visit · Own links hidden from your queue'}
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#00FF87]/40 bg-[#00FF87]/15 text-[#00FF87]">
+              <Gift className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-white">
+                Invite &amp; Earn <span className="text-[#00FF87]">+50 CR</span>
+              </p>
+              <p className="truncate text-xs text-slate-300">
+                <span className="font-mono-num font-bold text-[#00F5FF]">
+                  {referralCode || '---'}
+                </span>{' '}
+                · {referralCount} joined · +{referralCreditsEarned} CR
               </p>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={!referralShareLink}
+              onClick={handleCopyInviteLink}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#00FF87]/45 bg-[#00FF87]/15 px-4 py-2 text-xs font-semibold text-[#00FF87] hover:bg-[#00FF87]/25 disabled:opacity-50"
+            >
+              {copiedInvite ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copiedInvite ? 'Copied' : 'Copy Link'}</span>
+            </button>
+            {onOpenProfile && (
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="flex min-h-[40px] items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+              >
+                <span>Details</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* TAB: Exchange (Visit Controls + Next Up) */}
+      {homeSection === 'exchange' && (
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <section
+          aria-label="Visit controls"
+          className="neon-prism-panel rounded-3xl p-5 xl:col-span-7"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-display neon-text-spectrum text-lg font-extrabold">
+              Auto Visit
+            </h2>
             <span className="font-mono-num text-xs font-bold text-[#00FF87]">
               {availableLinks.length}/{totalLinksInTab} ready
             </span>
@@ -594,17 +618,10 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </button>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#00FF87]/25 bg-[#00FF87]/8 px-3 py-2 text-[11px] text-slate-200">
-            <span>
-              <span className="font-semibold text-[#00FF87]">
-                {otherContributorsCount} other member{otherContributorsCount === 1 ? '' : 's'}
-              </span>{' '}
-              in rotation · Your own links never appear in your visit queue; new members join live.
-            </span>
+          <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-400">
+            <span>{otherContributorsCount} members ready</span>
             {ownLiveLinksCount > 0 && (
-              <span className="font-mono-num shrink-0 font-bold text-[#00F5FF]">
-                {ownLiveLinksCount} shared for others
-              </span>
+              <span className="font-mono-num text-[#00F5FF]">{ownLiveLinksCount} shared</span>
             )}
           </div>
 
@@ -679,7 +696,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <div className="mt-4 space-y-3 rounded-2xl border border-[#FF2E93]/35 bg-[#090B21]/80 p-4 shadow-[0_0_24px_-10px_rgba(255,46,147,0.35)]">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-bold text-[#FF8DC7]">
-                      Multi (5) Unique-Owner Queue ({multiBatchLinks.length}/5 slots · 5 different owners)
+                      Multi (5) · {multiBatchLinks.length}/5
                     </span>
                     <div className="flex items-center gap-3">
                       {multiBatchIds.length > 0 && (
@@ -688,7 +705,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                           onClick={() => setMultiBatchIds([])}
                           className="font-semibold text-slate-300 hover:text-white"
                         >
-                          Clear Picks ({multiBatchIds.length})
+                          Clear ({multiBatchIds.length})
                         </button>
                       )}
                       <button
@@ -696,7 +713,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         onClick={onOpenProLocked}
                         className="font-semibold text-[#00F5FF] hover:underline"
                       >
-                        {isAdmin ? 'PRO Status' : 'Receipt'}
+                        {isAdmin ? 'PRO' : 'Receipt'}
                       </button>
                     </div>
                   </div>
@@ -705,8 +722,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                     <div className="space-y-2.5">
                       <p className="text-xs text-slate-300">
                         {totalLinksInTab === 0
-                          ? `Waiting for other members to publish ${visitTab === 'smartlink' ? 'Smartlinks' : 'Websites'}. Your own links are hidden from your queue.`
-                          : `All ${totalLinksInTab} links are on 12–24h cooldown — live queue will resume automatically.`}
+                          ? `No ${visitTab === 'smartlink' ? 'Smartlinks' : 'Websites'} yet.`
+                          : `${totalLinksInTab} links on cooldown.`}
                       </p>
                       <button
                         type="button"
@@ -714,11 +731,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         className="neon-btn-primary flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl px-5 py-2 text-xs font-bold"
                       >
                         <Play className="h-4 w-4" />
-                        <span>
-                          {totalLinksInTab === 0
-                            ? 'Open Live Listener (Auto-Starts on New Member)'
-                            : 'Open Auto-Resume Queue'}
-                        </span>
+                        <span>Start Queue</span>
                       </button>
                     </div>
                   ) : (
@@ -734,15 +747,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         className="neon-btn-primary flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-bold"
                       >
                         <Play className="h-4 w-4" />
-                        <span>
-                          Auto Visit ({multiBatchLinks.length} Unique Owners · 20–35s Dwell)
-                        </span>
+                        <span>Start Multi ({multiBatchLinks.length})</span>
                       </button>
 
                       {availableDistinctOwnersCount < 5 && (
-                        <p className="text-[11px] text-slate-300">
-                          {availableDistinctOwnersCount} of 5 unique owners ready in{' '}
-                          {visitTab === 'smartlink' ? 'Smartlinks' : 'Websites'} right now — each Multi (5) batch enforces max 1 link per owner.
+                        <p className="text-[11px] text-slate-400">
+                          {availableDistinctOwnersCount}/5 unique owners ready
                         </p>
                       )}
 
@@ -808,9 +818,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 </button>
               ) : totalLinksInTab === 0 ? (
                 <div className="space-y-2.5 rounded-2xl border border-[#00F5FF]/25 bg-[#060B20]/70 p-3.5 text-xs text-slate-300">
-                  <p className="leading-relaxed">
-                    No other members&apos; {visitTab === 'smartlink' ? 'Smartlinks' : 'Websites'} are live right now. Your own links are excluded so you never self-visit; any new member who joins enters your loop automatically.
-                  </p>
+                  <p>No {visitTab === 'smartlink' ? 'Smartlinks' : 'Websites'} available yet.</p>
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <button
                       type="button"
@@ -818,21 +826,21 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                       className="neon-btn-primary flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold"
                     >
                       <Play className="h-4 w-4" />
-                      <span>Start Live Listener</span>
+                      <span>Start Queue</span>
                     </button>
                     <button
                       type="button"
                       onClick={onOpenAdsterra}
-                      className="flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#00FF87]/40 bg-[#00FF87]/12 px-4 py-2 text-xs font-semibold text-[#00FF87] hover:bg-[#00FF87]/20"
+                      className="flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#00FF87]/40 bg-[#00FF87]/12 px-4 py-2 text-xs font-semibold text-[#00FF87]"
                     >
                       <Link2 className="h-4 w-4" />
-                      <span>{ownLiveLinksCount > 0 ? 'Adsterra Stats' : 'Publish Smartlink'}</span>
+                      <span>{ownLiveLinksCount > 0 ? 'Stats' : 'Add Smartlink'}</span>
                     </button>
                     {isAdmin && visitTab === 'website' && adminPendingCount > 0 && (
                       <button
                         type="button"
                         onClick={onOpenAdminPanel}
-                        className="flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#FFB800]/45 bg-[#FFB800]/15 px-4 py-2 text-xs font-semibold text-[#FFD166] hover:bg-[#FFB800]/25"
+                        className="flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-[#FFB800]/45 bg-[#FFB800]/15 px-4 py-2 text-xs font-semibold text-[#FFD166]"
                       >
                         <ShieldCheck className="h-4 w-4" />
                         <span>Approve ({adminPendingCount})</span>
@@ -849,8 +857,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <Clock className="h-4 w-4 text-[#C084FC]" />
                   <span>
                     {shortestCooldownLink
-                      ? `Cooldown (${formatCooldownDuration(shortestCooldownLink.remainingSec)}) · Queue Auto Visit`
-                      : 'Open Auto-Resume Queue'}
+                      ? `Ready in ${formatCooldownDuration(shortestCooldownLink.remainingSec)}`
+                      : 'Open Queue'}
                   </span>
                 </button>
               )}
@@ -859,12 +867,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
           {onPublishToCommunity && unpublishedSmartlinks.length > 0 && (
             <div className="mt-4 space-y-2 rounded-2xl border border-[#B84DFF]/30 bg-[#070B1E]/75 p-3.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-bold text-[#E8C5FF]">
-                  Ready to Share With Community ({unpublishedSmartlinks.length})
-                </span>
-                <span className="text-[11px] text-slate-400">Visible to other members only</span>
-              </div>
+              <p className="text-xs font-bold text-[#E8C5FF]">
+                Unpublished ({unpublishedSmartlinks.length})
+              </p>
               {publishError && (
                 <p role="alert" className="text-xs text-rose-300">
                   {publishError}
@@ -1029,18 +1034,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           )}
         </section>
       </div>
+      )}
 
-      {/* Approved Directory */}
-      <section aria-label="Approved links directory" className="glass-panel rounded-3xl p-5 sm:p-6">
+      {/* TAB: Browse Directory */}
+      {homeSection === 'browse' && (
+      <section aria-label="Approved links directory" className="glass-panel rounded-3xl p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
+          <div className="flex items-center gap-3">
             <h2 className="font-display text-lg font-bold text-white">
-              Live {visitTab === 'smartlink' ? 'Smartlinks' : 'Websites'}
+              {visitTab === 'smartlink' ? 'Smartlinks' : 'Websites'}
             </h2>
             {visitorGeoCode && visitorGeoCode !== 'XX' && (
-              <p className="text-[11px] text-slate-400">
-                Your detected region: <span className="font-semibold text-[#00FF87]">{visitorGeoCode}</span>
-              </p>
+              <span className="font-mono-num text-[11px] font-semibold text-[#00FF87]">
+                {visitorGeoCode}
+              </span>
             )}
           </div>
 
@@ -1100,8 +1107,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           {filteredDirectoryLinks.length === 0 ? (
             <div className="rounded-2xl border border-white/10 bg-[#070B1E]/60 p-6 text-center text-xs text-slate-400 md:col-span-2">
               {totalLinksInTab === 0
-                ? `No other members' ${visitTab === 'smartlink' ? 'Smartlinks' : 'Websites'} are live yet. When other members join and publish, they will appear here.`
-                : `No live ${visitTab === 'smartlink' ? 'Smartlinks' : 'Websites'} match your filter.`}
+                ? 'No links yet.'
+                : 'No matching links.'}
             </div>
           ) : (
             filteredDirectoryLinks.map((item, idx) => {
@@ -1212,12 +1219,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           )}
         </div>
       </section>
+      )}
 
-      {/* Bottom Grid: Recent Visits + Verified Members */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+      {/* TAB: History */}
+      {homeSection === 'history' && (
         <section
           aria-label="Recent link openings"
-          className="glass-panel rounded-3xl p-5 sm:p-6 xl:col-span-7"
+          className="glass-panel rounded-3xl p-5"
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -1268,22 +1276,25 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             )}
           </div>
         </section>
+      )}
 
+      {/* TAB: Members */}
+      {homeSection === 'members' && (
         <section
           aria-label="Verified community members"
-          className="glass-panel rounded-3xl p-5 sm:p-6 xl:col-span-5"
+          className="glass-panel rounded-3xl p-5"
         >
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-base font-bold text-white">Verified Members</h2>
+            <h2 className="font-display text-base font-bold text-white">Members</h2>
             <span className="font-mono-num text-xs font-semibold text-[#00FF87]">
-              {suggestedUsers.length} active
+              {suggestedUsers.length}
             </span>
           </div>
 
           <div className="mt-4 space-y-2.5">
             {suggestedUsers.length === 0 ? (
               <div className="rounded-2xl border border-white/10 bg-[#070B20]/65 p-5 text-center text-xs text-slate-400">
-                Other verified members will appear here once they join.
+                No other members yet.
               </div>
             ) : (
               suggestedUsers.slice(0, 5).map((user) => {
@@ -1333,7 +1344,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             )}
           </div>
         </section>
-      </div>
+      )}
     </div>
   );
 };

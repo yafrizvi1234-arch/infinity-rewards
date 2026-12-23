@@ -29,30 +29,14 @@ interface HamburgerDrawerProps {
 const MENU_ITEMS: {
   id: MainScreen;
   label: string;
-  description: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'home', label: 'Home Dashboard', description: 'Stats, users & visit queue', icon: Home },
-  {
-    id: 'links',
-    label: 'My Links & Submit',
-    description: 'Submit, manage & track link opens',
-    icon: Link2,
-  },
-  {
-    id: 'leaderboard',
-    label: 'Leaderboard',
-    description: 'Community activity rankings',
-    icon: Trophy,
-  },
-  { id: 'shop', label: 'Shop', description: 'Demo themes & badge perks', icon: ShoppingBag },
-  {
-    id: 'adsterra',
-    label: 'Adsterra',
-    description: 'API Key & Smartlink sync',
-    icon: ShieldCheck,
-  },
-  { id: 'profile', label: 'My Profile', description: 'Stats, history & preferences', icon: User },
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'links', label: 'My Links', icon: Link2 },
+  { id: 'leaderboard', label: 'Leaderboard', icon: Trophy },
+  { id: 'shop', label: 'Shop', icon: ShoppingBag },
+  { id: 'adsterra', label: 'Adsterra', icon: ShieldCheck },
+  { id: 'profile', label: 'Profile', icon: User },
 ];
 
 export const HamburgerDrawer: React.FC<HamburgerDrawerProps> = ({
@@ -133,7 +117,7 @@ export const HamburgerDrawer: React.FC<HamburgerDrawerProps> = ({
 
           {/* Menu destinations */}
           <nav className="mt-5 space-y-1.5">
-            {MENU_ITEMS.map(({ id, label, description, icon: Icon }) => {
+            {MENU_ITEMS.map(({ id, label, icon: Icon }) => {
               const isActive = activeScreen === id;
               const activeNeonByRoute: Record<string, { box: string; icon: string }> = {
                 home: {
@@ -180,10 +164,7 @@ export const HamburgerDrawer: React.FC<HamburgerDrawerProps> = ({
                   <Icon
                     className={`h-5 w-5 shrink-0 ${isActive ? style.icon : 'text-slate-400'}`}
                   />
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">{label}</p>
-                    <p className="truncate text-xs text-slate-400">{description}</p>
-                  </div>
+                  <span className="truncate text-sm font-medium">{label}</span>
                 </button>
               );
             })}
@@ -203,12 +184,7 @@ export const HamburgerDrawer: React.FC<HamburgerDrawerProps> = ({
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <ShieldCheck className="h-5 w-5 shrink-0 text-[#FF2E93]" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium">Admin Moderation</p>
-                    <p className="truncate text-xs text-slate-400">
-                      Approve links &amp; review reports
-                    </p>
-                  </div>
+                  <span className="truncate text-sm font-medium">Admin</span>
                 </div>
                 {adminPendingCount > 0 && (
                   <span className="font-mono-num shrink-0 rounded-md border border-[#FFB800]/50 bg-[#FFB800]/20 px-2 py-0.5 text-xs font-bold text-[#FFB800]">

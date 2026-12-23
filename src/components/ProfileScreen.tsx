@@ -151,6 +151,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
 
+  const [profileTab, setProfileTab] = useState<'stats' | 'referrals' | 'network' | 'activity'>('stats');
   const [socialTab, setSocialTab] = useState<SocialTab>('following');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [pendingFollowId, setPendingFollowId] = useState<string | null>(null);
@@ -614,13 +615,45 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
         </div>
       </section>
 
-      {/* 2. User Statistics (Synced Cloud Data) */}
+      {/* Section Tabs */}
+      <nav
+        role="tablist"
+        aria-label="Profile sections"
+        className="flex gap-1.5 overflow-x-auto no-scrollbar rounded-2xl border border-white/10 bg-[#050816]/85 p-1.5"
+      >
+        {(
+          [
+            { id: 'stats', label: 'Stats' },
+            { id: 'referrals', label: 'Referrals' },
+            { id: 'network', label: 'Network' },
+            { id: 'activity', label: 'Activity' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={profileTab === tab.id}
+            onClick={() => setProfileTab(tab.id)}
+            className={`min-h-[40px] flex-1 shrink-0 rounded-xl px-4 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
+              profileTab === tab.id
+                ? 'border border-[#00F5FF]/55 bg-gradient-to-r from-[#00F5FF]/20 via-[#B84DFF]/20 to-[#FF2E93]/15 text-white'
+                : 'border border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      {/* TAB: Stats */}
+      {profileTab === 'stats' && (
       <section aria-label="User statistics">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="font-display text-lg font-bold text-white">Account Statistics</h2>
-          <span className="flex items-center gap-1.5 text-xs font-semibold text-[#00FF87]">
+          <h2 className="font-display text-base font-bold text-white">Stats</h2>
+          <span className="flex items-center gap-1 text-xs font-semibold text-[#00FF87]">
             <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Synced with cloud workspace</span>
+            <span>Synced</span>
           </span>
         </div>
 
@@ -644,22 +677,19 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           })}
         </div>
       </section>
+      )}
 
-      {/* Referral System (+50 Credits per Verified Invite) */}
-      <section aria-label="Refer and earn credits" className="neon-prism-panel rounded-3xl p-5 sm:p-6">
+      {/* TAB: Referrals */}
+      {profileTab === 'referrals' && (
+      <section aria-label="Refer and earn credits" className="neon-prism-panel rounded-3xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[#00FF87]/40 bg-[#00FF87]/15 text-[#00FF87]">
               <Gift className="h-5 w-5" />
             </div>
-            <div>
-              <h2 className="font-display text-base font-bold text-white">
-                Refer &amp; Earn (+50 Credits per Invite)
-              </h2>
-              <p className="text-xs text-slate-300">
-                Share your referral link or code. When a friend verifies &amp; joins, you receive +50 Visit Credits automatically.
-              </p>
-            </div>
+            <h2 className="font-display text-base font-bold text-white">
+              Invite (+50 CR)
+            </h2>
           </div>
 
           <div className="flex items-center gap-2 text-xs">
@@ -790,13 +820,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           </div>
         )}
       </section>
+      )}
 
-      {/* 3. Follow System & 4. Activity History */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Follow System: Followers / Following / Discover Users */}
+      {/* TAB: Network */}
+      {profileTab === 'network' && (
         <section
           aria-label="Follow connections"
-          className="glass-panel rounded-3xl p-5 xl:col-span-5"
+          className="glass-panel rounded-3xl p-5"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -971,11 +1001,13 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               })}
           </div>
         </section>
+      )}
 
-        {/* Activity History System */}
+      {/* TAB: Activity */}
+      {profileTab === 'activity' && (
         <section
           aria-label="Activity history"
-          className="glass-panel rounded-3xl p-5 xl:col-span-7"
+          className="glass-panel rounded-3xl p-5"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -1011,8 +1043,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
           <div className="mt-4 max-h-96 space-y-2.5 overflow-y-auto pr-1">
             {filteredActivities.length === 0 ? (
               <div className="rounded-2xl border border-white/10 bg-[#070B20]/65 p-6 text-center text-xs text-slate-400">
-                No activity recorded in this category yet. Complete a visit or follow a creator to
-                see real-time activity logs here.
+                No activity yet.
               </div>
             ) : (
               filteredActivities.map((item) => {
@@ -1054,7 +1085,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
             )}
           </div>
         </section>
-      </div>
+      )}
 
       {/* Sign Out Action */}
       <div className="flex justify-end">

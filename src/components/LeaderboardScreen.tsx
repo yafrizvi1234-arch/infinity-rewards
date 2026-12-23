@@ -97,12 +97,10 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-bold tracking-wide text-[#FFB800]">
-            100% Real Verified Members ({rankedEntries.length}) · Zero Fake Users
-          </p>
-          <h1 className="font-display neon-text-spectrum mt-0.5 text-2xl font-extrabold tracking-tight sm:text-3xl">
+          <h1 className="font-display neon-text-spectrum text-2xl font-extrabold tracking-tight sm:text-3xl">
             Leaderboard
           </h1>
+          <p className="text-xs text-slate-400">{rankedEntries.length} members</p>
         </div>
 
         {/* Timeframe Segmented Control */}
@@ -150,7 +148,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
               accent={profile.activeAccent}
             />
             <div>
-              <p className="text-sm font-bold text-white">Your Real Standing</p>
+              <p className="text-sm font-bold text-white">You</p>
               <p className="text-xs text-slate-300">
                 {myStanding.visitsCount} visits · {myStanding.handle}
               </p>
@@ -163,7 +161,6 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                 ? `${myStanding.visitsCount} Visits`
                 : `${myStanding.activeScore.toLocaleString()} PTS`}
             </p>
-            <p className="text-xs text-slate-300">Verified cloud activity</p>
           </div>
         </div>
       )}

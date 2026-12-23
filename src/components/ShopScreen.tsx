@@ -18,7 +18,7 @@ interface ShopScreenProps {
   onOpenBuyCredits?: (planId: 'credits_100' | 'credits_200') => void;
 }
 
-type ShopCategory = 'All' | 'Theme' | 'Badge' | 'Perks';
+type ShopTab = 'credits' | 'multi' | 'rewards';
 
 export const ShopScreen: React.FC<ShopScreenProps> = ({
   demoPoints,
@@ -33,7 +33,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   onOpenProLocked,
   onOpenBuyCredits,
 }) => {
-  const [selectedCategory, setSelectedCategory] = useState<ShopCategory>('All');
+  const [activeTab, setActiveTab] = useState<ShopTab>('credits');
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
 
   const handleUnlockClick = async (item: ShopRewardItem) => {
@@ -56,109 +56,111 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
     }
   };
 
-  const visibleItems =
-    selectedCategory === 'All'
-      ? SHOP_ITEMS
-      : SHOP_ITEMS.filter((item) => item.category === selectedCategory);
+  const multiItems = SHOP_ITEMS.filter((item) => item.isProPreview);
+  const rewardItems = SHOP_ITEMS.filter((item) => !item.isProPreview);
+  const visibleItems = activeTab === 'multi' ? multiItems : activeTab === 'rewards' ? rewardItems : [];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-xs font-bold tracking-wide text-[#FF4DA6]">Virtual Demo Customization</p>
-          <h1 className="font-display neon-text-spectrum mt-0.5 text-2xl font-extrabold tracking-tight sm:text-3xl">
-            Reward Shop
-          </h1>
-        </div>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-display neon-text-spectrum text-2xl font-extrabold tracking-tight sm:text-3xl">
+          Shop
+        </h1>
 
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <div className="neon-card-cyan flex items-center gap-2 rounded-2xl px-4 py-2.5">
-            <Coins className="h-4 w-4 text-[#00F5FF]" />
-            <span className="text-xs text-slate-300">Credits:</span>
-            <span className="font-mono-num text-sm font-extrabold text-[#00F5FF]">
-              {visitCredits} CR
-            </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="neon-card-cyan flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs">
+            <Coins className="h-3.5 w-3.5 text-[#00F5FF]" />
+            <span className="font-mono-num font-extrabold text-[#00F5FF]">{visitCredits} CR</span>
           </div>
-          <div className="neon-card-green flex items-center gap-2.5 rounded-2xl px-4 py-2.5">
-            <ShoppingBag className="h-4 w-4 text-[#00FF87]" />
-            <span className="text-xs text-slate-300">Your Points:</span>
-            <span className="font-mono-num text-sm font-extrabold text-[#00FF87]">{demoPoints} PTS</span>
+          <div className="neon-card-green flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs">
+            <ShoppingBag className="h-3.5 w-3.5 text-[#00FF87]" />
+            <span className="font-mono-num font-extrabold text-[#00FF87]">{demoPoints} PTS</span>
           </div>
         </div>
       </div>
 
-      {/* Concise Note */}
-      <div className="glass-subtle flex items-center gap-2.5 rounded-2xl px-4 py-3 text-xs text-slate-200">
-        <ShieldCheck className="h-4 w-4 shrink-0 text-[#00F5FF]" />
-        <p>
-          1 Link Visit = 1 Credit (1 Credit = 1 Impression) · Buy 100 Credits (50 BDT) or 200 Credits (100 BDT) via verified payment.
-        </p>
-      </div>
+      {/* Section Tabs */}
+      <nav
+        role="tablist"
+        aria-label="Shop sections"
+        className="grid grid-cols-3 gap-1.5 rounded-2xl border border-white/10 bg-[#050816]/85 p-1.5"
+      >
+        {(
+          [
+            { id: 'credits', label: 'Credits' },
+            { id: 'multi', label: 'Multi (5)' },
+            { id: 'rewards', label: 'Themes' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            className={`min-h-[40px] rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
+              activeTab === tab.id
+                ? 'border border-[#FF2E93]/55 bg-gradient-to-r from-[#FF2E93]/22 via-[#B84DFF]/22 to-[#00F5FF]/15 text-white'
+                : 'border border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
 
-      {/* Buy Visit Credits Packages */}
-      {onOpenBuyCredits && (selectedCategory === 'All' || selectedCategory === 'Perks') && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {[CREDIT_PACK_100, CREDIT_PACK_200].map((pack) => (
-            <div
-              key={pack.planId}
-              className="neon-prism-panel flex flex-col justify-between rounded-3xl p-5 transition-transform hover:-translate-y-0.5"
-            >
-              <div>
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[#00FF87]/45 bg-[#00FF87]/15 text-[#00FF87]">
-                    <Coins className="h-5 w-5" />
+      {/* TAB: Credits */}
+      {activeTab === 'credits' && onOpenBuyCredits && (
+        <div className="space-y-3">
+          <div className="glass-subtle flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs text-slate-300">
+            <ShieldCheck className="h-4 w-4 shrink-0 text-[#00F5FF]" />
+            <span>1 Credit = 1 Visit</span>
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {[CREDIT_PACK_100, CREDIT_PACK_200].map((pack) => (
+              <div
+                key={pack.planId}
+                className="neon-prism-panel flex flex-col justify-between rounded-3xl p-5"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[#00FF87]/45 bg-[#00FF87]/15 text-[#00FF87]">
+                      <Coins className="h-5 w-5" />
+                    </div>
+                    <span className="font-mono-num text-xs font-bold text-[#00FF87]">
+                      {pack.priceBdt} BDT
+                    </span>
                   </div>
-                  <span className="font-mono-num text-xs font-semibold text-slate-300">
-                    Credits · {pack.priceBdt} BDT ({pack.banglaPrice})
-                  </span>
+                  <h2 className="font-display mt-3 text-base font-bold text-white">
+                    {pack.creditsAmount} Credits
+                  </h2>
                 </div>
-                <h2 className="font-display mt-4 text-base font-bold text-white">{pack.title}</h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                  {pack.subtitle}. Pay via bKash/Nagad and get credits added after admin approval.
-                </p>
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={() => onOpenBuyCredits(pack.planId)}
+                    className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
+                      hasPendingCreditPayment
+                        ? 'border border-[#FFB800]/50 bg-[#FFB800]/15 text-[#FFD166]'
+                        : 'neon-btn-emerald'
+                    }`}
+                  >
+                    <Coins className="h-3.5 w-3.5" />
+                    <span>
+                      {hasPendingCreditPayment
+                        ? 'Payment Pending'
+                        : `Buy — ${pack.priceBdt} BDT`}
+                    </span>
+                  </button>
+                </div>
               </div>
-              <div className="mt-5">
-                <button
-                  type="button"
-                  onClick={() => onOpenBuyCredits(pack.planId)}
-                  className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
-                    hasPendingCreditPayment
-                      ? 'border border-[#FFB800]/50 bg-[#FFB800]/15 text-[#FFD166] hover:bg-[#FFB800]/25'
-                      : 'neon-btn-emerald'
-                  }`}
-                >
-                  <Coins className="h-3.5 w-3.5" />
-                  <span>
-                    {hasPendingCreditPayment
-                      ? 'Credit Payment Pending Verification'
-                      : `Buy ${pack.creditsAmount} Credits — ${pack.priceBdt} BDT`}
-                  </span>
-                </button>
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
 
-      {/* Category Filter */}
-      <div className="flex flex-wrap gap-2">
-        {(['All', 'Theme', 'Badge', 'Perks'] as const).map((cat) => (
-          <button
-            key={cat}
-            type="button"
-            onClick={() => setSelectedCategory(cat)}
-            className={`min-h-[40px] rounded-xl px-4 py-2 text-xs font-semibold transition-all whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#FF2E93] ${
-              selectedCategory === cat
-                ? 'border border-[#FF2E93]/55 bg-gradient-to-r from-[#FF2E93]/25 via-[#B84DFF]/25 to-[#00F5FF]/20 text-white shadow-[0_0_16px_-4px_rgba(255,46,147,0.45)]'
-                : 'glass-subtle text-slate-300 hover:text-white'
-            }`}
-          >
-            {cat}
-          </button>
-        ))}
-      </div>
-
-      {/* Shop Grid */}
+      {/* TAB: Multi (5) / Themes */}
+      {visibleItems.length > 0 && (
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {visibleItems.map((item) => {
           const isUnlocked = unlockedShopIds.includes(item.id);
@@ -212,13 +214,11 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   </span>
                 </div>
 
-                <h2 className="font-display mt-4 text-base font-bold text-white">
-                  {item.isProPreview ? 'Multi (5) PRO Access' : item.title}
+                <h2 className="font-display mt-3 text-base font-bold text-white">
+                  {item.isProPreview ? 'Multi (5) Access' : item.title}
                 </h2>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                  {item.isProPreview
-                    ? 'Unlock 5-link batch mode in Visit Hub via verified 50 BDT bKash/Nagad payment & admin approval.'
-                    : item.subtitle}
+                <p className="mt-1 text-xs text-slate-400">
+                  {item.isProPreview ? 'Visit 5 links at once' : item.subtitle}
                 </p>
               </div>
 
@@ -304,6 +304,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
           );
         })}
       </div>
+      )}
     </div>
   );
 };

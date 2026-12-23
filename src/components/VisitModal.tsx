@@ -268,12 +268,12 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 </div>
                 <p className="text-xs text-slate-300">
                   {showActiveMultiState
-                    ? 'Verified PRO entitlement active on your account'
+                    ? 'Active'
                     : pendingRequest
-                      ? 'Payment submitted · Awaiting admin approval'
+                      ? 'Pending approval'
                       : isCreditCheckout
-                        ? `Current Balance: ${visitCredits} Credits · 1 Credit = 1 Impression`
-                        : 'Unlock 5-link batch queue · ৫০ টাকা (One-time)'}
+                        ? `${visitCredits} CR balance`
+                        : `${MULTI5_PRICE_BDT} BDT · One-time`}
                 </p>
               </div>
             </div>
@@ -299,9 +299,8 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                       : 'Admin Multi (5) PRO Access Active'}
                   </span>
                 </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
-                  You can now run up to 5 links simultaneously in the compact bottom auto-visit dock
-                  and cycle through every member link automatically.
+                <p className="mt-1 text-xs text-slate-300">
+                  Visit up to 5 links at once.
                 </p>
                 {multiEntitlement ? (
                   <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3 text-xs">
@@ -457,8 +456,8 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                   <p className="text-xs font-semibold text-[#E8C5FF]">{planMeta.title}</p>
                   <p className="text-[11px] text-slate-300">
                     {isCreditCheckout
-                      ? `Receive up to ${planMeta.creditsAmount} impressions on your links`
-                      : 'Visit 5 smartlinks simultaneously in the compact auto-visit dock'}
+                      ? `${planMeta.creditsAmount} visits`
+                      : '5 links at once'}
                   </p>
                 </div>
                 <div className="text-right">
@@ -627,7 +626,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                     <ImagePlus className="h-5 w-5 text-cyan-300" />
                     <span className="font-semibold text-white">Upload Payment Screenshot</span>
                     <span className="text-[11px] text-slate-400">
-                      JPG, PNG or WebP · Max 5MB (auto-compressed securely)
+                      JPG, PNG, WebP · Max 5MB
                     </span>
                   </button>
                 )}

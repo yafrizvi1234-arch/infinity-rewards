@@ -751,8 +751,8 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                 <Clock className="h-3.5 w-3.5 text-[#C084FC]" />
                 <span>
                   {links.length === 0
-                    ? "Listening for other members' links · auto-starts when a new member publishes."
-                    : `All ${queueCooldownMetrics.coolingCount} links on 12–24h cooldown · next ready in ${formatCooldownDuration(queueCooldownMetrics.shortestCooldownSec)}`}
+                    ? 'Waiting for links…'
+                    : `${queueCooldownMetrics.coolingCount} cooling · next ${formatCooldownDuration(queueCooldownMetrics.shortestCooldownSec)}`}
                 </span>
               </span>
             </div>

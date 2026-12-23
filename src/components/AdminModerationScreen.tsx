@@ -53,7 +53,7 @@ interface AdminModerationScreenProps {
   }) => Promise<void>;
 }
 
-type AdminTab = 'pending' | 'payments' | 'all' | 'reports' | 'history';
+type AdminTab = 'pending' | 'payments' | 'settings' | 'all' | 'reports' | 'history';
 
 function formatDateTime(ms: number): string {
   try {
@@ -258,16 +258,11 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
             <ArrowLeft className="h-4 w-4 text-cyan-300" />
             <span>Back</span>
           </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-[#FF2E93]" />
-              <h1 className="font-display neon-text-spectrum text-xl font-extrabold sm:text-2xl">
-                Admin Moderation
-              </h1>
-            </div>
-            <p className="text-xs text-slate-300">
-              Review pending submissions, manage reported links, and audit moderation logs
-            </p>
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-[#FF2E93]" />
+            <h1 className="font-display neon-text-spectrum text-xl font-extrabold sm:text-2xl">
+              Admin
+            </h1>
           </div>
         </div>
       </div>
@@ -316,14 +311,15 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
       {/* Main Panel */}
       <section className="neon-prism-panel rounded-3xl p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[#B84DFF]/25 bg-[#050817]/80 p-1 sm:grid-cols-5">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar rounded-xl border border-[#B84DFF]/25 bg-[#050817]/80 p-1 w-full sm:w-auto">
             {(
               [
                 { id: 'pending', label: `Pending (${pendingLinks.length})` },
                 { id: 'payments', label: `Payments (${pendingPayments.length})` },
-                { id: 'all', label: `All Links (${allLinks.length})` },
+                { id: 'settings', label: 'Numbers' },
+                { id: 'all', label: `All (${allLinks.length})` },
                 { id: 'reports', label: `Reports (${openReports.length})` },
-                { id: 'history', label: 'History' },
+                { id: 'history', label: 'Logs' },
               ] as const
             ).map((tab) => (
               <button
@@ -333,9 +329,9 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                   setHasPickedTabManually(true);
                   setActiveTab(tab.id);
                 }}
-                className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
+                className={`min-h-[38px] shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap ${
                   activeTab === tab.id
-                    ? 'border border-[#00F5FF]/55 bg-gradient-to-r from-[#00F5FF]/20 via-[#B84DFF]/20 to-[#FF2E93]/20 text-white shadow-[0_0_12px_-4px_rgba(0,245,255,0.45)]'
+                    ? 'border border-[#00F5FF]/55 bg-gradient-to-r from-[#00F5FF]/20 via-[#B84DFF]/20 to-[#FF2E93]/20 text-white'
                     : 'border border-transparent text-slate-400 hover:text-white'
                 }`}
               >
@@ -584,23 +580,17 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
           </div>
         )}
 
-        {/* Multi (5) Payment Requests & Payment Number Config View */}
-        {activeTab === 'payments' && (
-          <div className="mt-4 space-y-4">
-            {/* Admin Payment Number Settings */}
+        {/* Payment Numbers Settings Tab */}
+        {activeTab === 'settings' && (
+          <div className="mt-4">
             <form
               onSubmit={handleSavePaymentNumbers}
               className="neon-card-cyan rounded-2xl p-4 space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-display text-sm font-bold text-white">
-                    bKash &amp; Nagad Payment Numbers (Multi 5 &amp; Credits)
-                  </h3>
-                  <p className="text-xs text-slate-300">
-                    Update the Personal numbers shown to users during Multi (5) and Visit Credit checkout
-                  </p>
-                </div>
+                <h3 className="font-display text-sm font-bold text-white">
+                  Payment Numbers
+                </h3>
                 {paymentConfig.updatedAtMs && (
                   <span className="text-[11px] text-[#00F5FF]">
                     Updated: {formatDateTime(paymentConfig.updatedAtMs)}
@@ -666,22 +656,20 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        )}
 
-            {/* Admin Scope & Payment Approval History Summary */}
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-slate-900/50 px-4 py-3 text-xs">
-              <span className="text-slate-300">
-                Admin payment scope: Multi (5) verification &amp; approval history only (other
-                users&apos; Adsterra API keys &amp; personal Smartlinks remain strictly private).
-              </span>
-              <span className="font-mono-num font-semibold text-cyan-300">
-                Pending: {pendingPayments.length} · Approval History:{' '}
-                {paymentRequests.length - pendingPayments.length}
-              </span>
+        {/* Payment Requests Tab */}
+        {activeTab === 'payments' && (
+          <div className="mt-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <span>Pending: {pendingPayments.length}</span>
+              <span>Reviewed: {paymentRequests.length - pendingPayments.length}</span>
             </div>
 
             {paymentRequests.length === 0 ? (
               <div className="rounded-2xl border border-white/10 bg-slate-900/50 p-6 text-center text-xs text-slate-400">
-                No Multi (5) payment verification requests submitted yet.
+                No payment requests yet.
               </div>
             ) : (
               paymentRequests.map((req) => {

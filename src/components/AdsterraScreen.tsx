@@ -3,7 +3,6 @@ import {
   Activity,
   BarChart3,
   Calendar,
-  CheckCircle2,
   Coins,
   ExternalLink,
   Filter,
@@ -203,6 +202,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
   const [statsError, setStatsError] = useState<string | null>(null);
   const [breakdownTab, setBreakdownTab] = useState<BreakdownTab>('date');
 
+  const [sectionTab, setSectionTab] = useState<'smartlinks' | 'stats' | 'api'>('smartlinks');
   const [batchIds, setBatchIds] = useState<string[]>([]);
   const [publishingUrl, setPublishingUrl] = useState<string | null>(null);
   const [deletingPersonalId, setDeletingPersonalId] = useState<string | null>(null);
@@ -483,8 +483,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       setConnectSmartlinkTitleInput('');
       setFeedback({
         type: 'success',
-        message:
-          'Adsterra API connected & Smartlinks published permanently inside the app (stays active even if API disconnects).',
+        message: 'Adsterra API connected.',
       });
     } catch (err) {
       setFeedback({
@@ -505,13 +504,12 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       await onSyncOfficialApi();
       setFeedback({
         type: 'success',
-        message:
-          'Live Adsterra stats, domains, placements & published Smartlinks synced and saved.',
+        message: 'Stats & Smartlinks synced.',
       });
     } catch (err) {
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to sync from Adsterra API.',
+        message: err instanceof Error ? err.message : 'Sync failed.',
       });
     } finally {
       setSyncingApi(false);
@@ -527,8 +525,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       setApiKeyInput('');
       setFeedback({
         type: 'success',
-        message:
-          'Adsterra API disconnected — your published Smartlinks stay saved and live in the app.',
+        message: 'API disconnected. Saved Smartlinks remain.',
       });
     } catch (err) {
       setFeedback({
@@ -569,7 +566,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       });
       setFeedback({
         type: 'success',
-        message: `Smartlink "${placementTitle}" saved & published live for everyone (stays live even if API disconnects).`,
+        message: `"${placementTitle}" saved.`,
       });
     } catch (err) {
       setFeedback({
@@ -593,12 +590,12 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       await onPublishToCommunity(payload);
       setFeedback({
         type: 'success',
-        message: `"${payload.title}" published live to Community Exchange (no approval needed).`,
+        message: `"${payload.title}" published.`,
       });
     } catch (err) {
       setFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Failed to publish Smartlink.',
+        message: err instanceof Error ? err.message : 'Publish failed.',
       });
     } finally {
       setPublishingUrl(null);
@@ -647,28 +644,23 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
   }, [breakdownTab, detailedStats]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Compact Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-bold tracking-wide text-[#00FF87]">
-            {isAdmin ? 'Admin Personal Publisher' : 'Private Publisher'} · {userEmail}
-          </p>
-          <h1 className="font-display neon-text-spectrum mt-0.5 text-2xl font-extrabold tracking-tight sm:text-3xl">
-            Adsterra Live Dashboard
+        <div className="min-w-0">
+          <h1 className="font-display neon-text-spectrum text-2xl font-extrabold tracking-tight sm:text-3xl">
+            Adsterra
           </h1>
-          <p className="mt-0.5 text-xs text-slate-300">
-            Real-time Dollars ($), CPM, CTR, Impressions, Clicks &amp; GEO/Placement analytics via Official API
-          </p>
+          {userEmail && <p className="truncate text-[11px] text-slate-400">{userEmail}</p>}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
               isConnected
-                ? 'border-[#00FF87]/55 bg-[#00FF87]/15 text-[#00FF87]'
+                ? 'border-[#00FF87]/50 bg-[#00FF87]/15 text-[#00FF87]'
                 : backendKnownEmpty && integration?.hasApiKey
-                  ? 'border-[#FFB800]/55 bg-[#FFB800]/15 text-[#FFD166]'
+                  ? 'border-[#FFB800]/50 bg-[#FFB800]/15 text-[#FFD166]'
                   : 'border-white/15 bg-[#070B1E]/80 text-slate-300'
             }`}
           >
@@ -683,10 +675,10 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
             />
             <span>
               {isConnected
-                ? `API Connected (${keyHint || 'Active'})`
+                ? `Connected${keyHint ? ` (${keyHint})` : ''}`
                 : backendKnownEmpty && integration?.hasApiKey
-                  ? 'Reconnect API Key'
-                  : 'Not Connected'}
+                  ? 'Reconnect'
+                  : 'Offline'}
             </span>
           </span>
 
@@ -695,27 +687,61 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
               type="button"
               disabled={syncingApi || loadingStats}
               onClick={() => void handleSyncApi()}
-              className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#00F5FF]/45 bg-[#00F5FF]/15 px-3.5 py-1.5 text-xs font-semibold text-[#00F5FF] hover:bg-[#00F5FF]/25 disabled:opacity-50"
+              className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#00F5FF]/45 bg-[#00F5FF]/15 px-3 py-1.5 text-xs font-semibold text-[#00F5FF] hover:bg-[#00F5FF]/25 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncingApi || loadingStats ? 'animate-spin' : ''}`} />
-              <span>{syncingApi || loadingStats ? 'Syncing...' : 'Refresh All Stats'}</span>
-            </button>
-          )}
-
-          {isConnected && (
-            <button
-              type="button"
-              disabled={disconnecting}
-              onClick={() => void handleDisconnect()}
-              className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#FF4D6D]/40 bg-[#FF4D6D]/12 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-[#FF4D6D]/22 disabled:opacity-50"
-            >
-              <Unplug className="h-3.5 w-3.5" />
-              <span>{disconnecting ? 'Disconnecting...' : 'Disconnect'}</span>
+              <span>{syncingApi || loadingStats ? 'Syncing...' : 'Sync'}</span>
             </button>
           )}
         </div>
       </div>
 
+      {/* Section Tabs */}
+      <nav
+        role="tablist"
+        aria-label="Adsterra sections"
+        className="grid grid-cols-3 gap-1.5 rounded-2xl border border-white/10 bg-[#050816]/85 p-1.5"
+      >
+        {(
+          [
+            { id: 'smartlinks', label: `Smartlinks (${syncedSmartlinkItems.length})` },
+            { id: 'stats', label: 'Stats' },
+            { id: 'api', label: 'API Setup' },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={sectionTab === tab.id}
+            onClick={() => setSectionTab(tab.id)}
+            className={`min-h-[40px] rounded-xl px-2 py-1.5 text-xs font-semibold whitespace-nowrap transition-all ${
+              sectionTab === tab.id
+                ? 'border border-[#00F5FF]/55 bg-gradient-to-r from-[#00F5FF]/20 via-[#B84DFF]/20 to-[#00FF87]/15 text-white'
+                : 'border border-transparent text-slate-400 hover:text-white'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </nav>
+
+      {feedback && (
+        <div
+          role="status"
+          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+            feedback.type === 'success'
+              ? 'border-[#00FF87]/45 bg-[#00FF87]/10 text-[#00FF87]'
+              : 'border-[#FF4D6D]/45 bg-[#FF2E93]/10 text-rose-200'
+          }`}
+        >
+          {feedback.message}
+        </div>
+      )}
+
+      {/* TAB: Stats */}
+      {sectionTab === 'stats' && (
+        <div className="space-y-4">
       {/* Period Comparison Strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="neon-card-green rounded-2xl p-4">
@@ -1157,14 +1183,9 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
 
           {/* Tier-1 / Target GEO Performance Strip */}
           <div className="rounded-2xl border border-[#00FF87]/20 bg-[#050817]/75 p-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-display font-bold text-[#00FF87]">
-                High-CPM GEO Breakdown (US · UK · UAE · AU · UA · CA)
-              </span>
-              <span className="text-[11px] text-slate-400">
-                Tap any country to filter · Real Adsterra GEO traffic
-              </span>
-            </div>
+            <span className="font-display text-xs font-bold text-[#00FF87]">
+              Top GEOs
+            </span>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
               {KEY_HIGH_CPM_GEOS.map((geo) => {
                 const row = (detailedStats?.byCountry ?? []).find(
@@ -1290,9 +1311,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
               </div>
             ) : activeRows.length === 0 ? (
               <div className="rounded-2xl border border-white/10 bg-[#070B20]/65 p-6 text-center text-xs text-slate-400">
-                No statistics rows returned by Adsterra for the selected date range &amp; filters yet.
-                Once impressions or clicks register in Adsterra, full CPM, CTR, and dollar earnings
-                will appear here automatically.
+                No stats for this range yet.
               </div>
             ) : (
               <div className="overflow-x-auto rounded-2xl border border-white/12 bg-[#070B20]/75">
@@ -1361,56 +1380,77 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
           </div>
         </section>
       )}
+      {!hasBackendKey && (
+        <div className="rounded-2xl border border-white/10 bg-[#070B20]/65 p-6 text-center space-y-3">
+          <p className="text-xs text-slate-300">Connect your API key to view stats.</p>
+          <button
+            type="button"
+            onClick={() => setSectionTab('api')}
+            className="neon-btn-emerald inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>Open API Setup</span>
+          </button>
+        </div>
+      )}
+      </div>
+      )}
 
-      {/* 1. API Token Connection */}
-      <section className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
+      {/* TAB: API Setup */}
+      {sectionTab === 'api' && (
+      <section className="glass-panel rounded-3xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
             <KeyRound className="h-5 w-5 text-[#00FF87]" />
-            <div>
-              <h2 className="font-display text-base font-bold text-white sm:text-lg">
-                Connect Adsterra API
-              </h2>
-              <p className="text-xs text-slate-300">
-                Adsterra Dashboard → Settings → API Token
-              </p>
-            </div>
+            <h2 className="font-display text-base font-bold text-white sm:text-lg">
+              API Setup
+            </h2>
           </div>
 
-          {hasBackendKey && (
-            <button
-              type="button"
-              disabled={syncingApi}
-              onClick={() => void handleSyncApi()}
-              className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#00F5FF]/45 bg-[#00F5FF]/15 px-3.5 py-1.5 text-xs font-semibold text-[#67E8F9] hover:bg-[#00F5FF]/25 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncingApi ? 'animate-spin' : ''}`} />
-              <span>{syncingApi ? 'Syncing...' : 'Sync Now'}</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {hasBackendKey && (
+              <button
+                type="button"
+                disabled={syncingApi}
+                onClick={() => void handleSyncApi()}
+                className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#00F5FF]/45 bg-[#00F5FF]/15 px-3 py-1.5 text-xs font-semibold text-[#67E8F9] hover:bg-[#00F5FF]/25 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingApi ? 'animate-spin' : ''}`} />
+                <span>{syncingApi ? 'Syncing...' : 'Sync'}</span>
+              </button>
+            )}
+            {isConnected && (
+              <button
+                type="button"
+                disabled={disconnecting}
+                onClick={() => void handleDisconnect()}
+                className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#FF4D6D]/40 bg-[#FF4D6D]/12 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-[#FF4D6D]/22 disabled:opacity-50"
+              >
+                <Unplug className="h-3.5 w-3.5" />
+                <span>{disconnecting ? '...' : 'Disconnect'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {!backendReachable && onRefreshBackendStatus && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-amber-950/25 px-3.5 py-2.5 text-xs text-amber-100">
-            <span>
-              Backend API server is waking up or unavailable right now. Retry once ready.
-            </span>
+            <span>Server waking up. Retry shortly.</span>
             <button
               type="button"
               disabled={retryingBackend}
               onClick={() => void handleRetryBackend()}
-              className="flex min-h-[32px] items-center gap-1.5 rounded-lg border border-amber-300/45 bg-amber-500/20 px-3 py-1 font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
+              className="flex min-h-[32px] items-center gap-1.5 rounded-lg border border-amber-300/45 bg-amber-500/20 px-3 py-1 font-semibold text-amber-100 disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${retryingBackend ? 'animate-spin' : ''}`} />
-              <span>{retryingBackend ? 'Checking...' : 'Retry Connection'}</span>
+              <span>{retryingBackend ? '...' : 'Retry'}</span>
             </button>
           </div>
         )}
 
         {backendKnownEmpty && integration?.hasApiKey && (
           <p className="rounded-xl border border-[#FFB800]/35 bg-[#FFB800]/10 px-3.5 py-2 text-xs text-[#FFD166]">
-            Server vault reset (e.g. after Render restart) — paste your Adsterra API Token below to
-            resume live analytics.
+            Please re-enter your Adsterra API key.
           </p>
         )}
 
@@ -1453,7 +1493,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
               maxLength={500}
               value={connectSmartlinkUrlInput}
               onChange={(e) => setConnectSmartlinkUrlInput(e.target.value)}
-              placeholder="Direct / Smartlink URL (Optional — auto-publishes & stays live)"
+              placeholder="Smartlink URL (Optional)"
               className="min-h-[40px] rounded-xl border border-white/15 bg-[#050817]/80 px-3 py-1.5 text-xs text-white placeholder:text-slate-400 focus:border-[#00F5FF] focus:outline-none sm:col-span-2"
             />
           </div>
@@ -1467,65 +1507,52 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
             </span>
           </p>
         )}
+      </section>
+      )}
 
-        {feedback && (
-          <div
-            role="status"
-            className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-              feedback.type === 'success'
-                ? 'border-[#00FF87]/45 bg-[#00FF87]/10 text-[#00FF87]'
-                : 'border-[#FF4D6D]/45 bg-[#FF2E93]/10 text-rose-200'
+      {/* TAB: Smartlinks */}
+      {sectionTab === 'smartlinks' && (
+      <section className="glass-panel rounded-3xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-base font-bold text-white sm:text-lg">
+            Smartlinks ({syncedSmartlinkItems.length})
+          </h2>
+
+          <button
+            type="button"
+            onClick={onOpenProModal}
+            className={`flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+              isMulti5Active
+                ? 'border-[#00F5FF]/45 bg-[#00F5FF]/15 text-[#00F5FF]'
+                : 'border-[#B84DFF]/45 bg-[#B84DFF]/15 text-[#E8C5FF]'
             }`}
           >
-            {feedback.message}
-          </div>
-        )}
-      </section>
-
-      {/* 2. Synced Smartlinks & Community Exchange Publishing */}
-      <section className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-display text-base font-bold text-white sm:text-lg">
-              My Adsterra Smartlinks ({syncedSmartlinkItems.length})
-            </h2>
-            <p className="text-xs text-slate-400">
-              Publish Smartlinks to Community Exchange so other real members visit them from their devices
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenProModal}
-              className={`flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
-                isMulti5Active
-                  ? 'border-[#00F5FF]/45 bg-[#00F5FF]/15 text-[#00F5FF]'
-                  : 'border-[#B84DFF]/45 bg-[#B84DFF]/15 text-[#E8C5FF] hover:bg-[#B84DFF]/25'
-              }`}
-            >
-              {isMulti5Active ? <Sparkles className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-              <span>
-                {isMulti5Active
-                  ? `Multi (5) Active · ${selectedBatchLinks.length}/5`
-                  : hasPendingMultiPayment
-                    ? 'Multi (5) Pending'
-                    : 'Unlock Multi (5) — 50 BDT'}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-[#00FF87]/30 bg-[#00FF87]/8 px-4 py-2.5 text-xs text-slate-200">
-          <span className="font-bold text-[#00FF87]">Auto-Publish &amp; High-CPM Protection:</span>{' '}
-          Smartlinks target <span className="font-semibold text-white">US / UK / UAE / AU / UA</span>, enforce <span className="font-semibold text-[#00F5FF]">12–24h cooldowns</span>, <span className="font-semibold text-[#00FF87]">20–35s human dwell</span>, randomized delays, and <span className="font-semibold text-[#FF9AD0]">5 distinct owners per Multi (5) batch</span>—and remain saved even if the API disconnects.
+            {isMulti5Active ? <Sparkles className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+            <span>
+              {isMulti5Active
+                ? `Multi (5) · ${selectedBatchLinks.length}/5`
+                : hasPendingMultiPayment
+                  ? 'Pending'
+                  : 'Multi (5) · 50 BDT'}
+            </span>
+          </button>
         </div>
 
         {syncedSmartlinkItems.length === 0 && unlinkedPlacements.length === 0 ? (
-          <div className="rounded-2xl border border-white/10 bg-[#070B20]/65 p-6 text-center text-xs text-slate-400">
-            {hasBackendKey
-              ? 'No Smartlink URLs found yet. Paste your Adsterra Smartlink URL above or tap "Sync Now".'
-              : 'Connect your Adsterra API Token (with optional Smartlink URL) above to load & auto-publish your Smartlinks.'}
+          <div className="rounded-2xl border border-white/10 bg-[#070B20]/65 p-6 text-center space-y-3">
+            <p className="text-xs text-slate-400">
+              {hasBackendKey ? 'No Smartlinks found.' : 'Connect your API key to load Smartlinks.'}
+            </p>
+            {!hasBackendKey && (
+              <button
+                type="button"
+                onClick={() => setSectionTab('api')}
+                className="neon-btn-emerald inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-bold"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                <span>API Setup</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -1643,7 +1670,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
                       </p>
                     </div>
                     <span className="rounded-lg border border-[#FFB800]/35 bg-[#FFB800]/10 px-2.5 py-1 text-[11px] font-semibold text-[#FFD166]">
-                      URL needed from Adsterra Dashboard
+                      URL Needed
                     </span>
                   </div>
 
@@ -1654,7 +1681,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
                       onChange={(e) =>
                         setPlacementUrlDrafts((prev) => ({ ...prev, [p.id]: e.target.value }))
                       }
-                      placeholder={`Paste Direct / Smartlink URL for "${p.title}" to auto-publish...`}
+                      placeholder="Paste Smartlink URL..."
                       className="min-h-[40px] flex-1 rounded-xl border border-white/15 bg-[#050817]/85 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-[#00F5FF] focus:outline-none"
                     />
                     <button
@@ -1664,7 +1691,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
                       className="neon-btn-emerald flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-bold disabled:opacity-50"
                     >
                       <Link2 className="h-3.5 w-3.5" />
-                      <span>{isSavingThis ? 'Publishing...' : 'Save & Auto-Publish'}</span>
+                      <span>{isSavingThis ? 'Saving...' : 'Save'}</span>
                     </button>
                   </div>
                 </div>
@@ -1680,7 +1707,6 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
               <span className="font-bold text-[#E8C5FF]">
                 Multi (5) Batch ({selectedBatchLinks.length}/5)
               </span>
-              <span className="text-slate-300">Proxy-routed visit</span>
             </div>
             <div className="flex flex-wrap gap-2">
               {selectedBatchLinks.map((item, idx) => {
@@ -1696,7 +1722,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
                     <span className="font-mono-num text-[#C084FC]">{idx + 1}.</span>
                     <span className="max-w-[160px] truncate text-white">{item.title}</span>
                     <ExternalLink className="h-3 w-3 shrink-0" />
-                    <span>{isVisitingThis ? 'Visiting...' : 'Visit'}</span>
+                    <span>{isVisitingThis ? '...' : 'Visit'}</span>
                   </button>
                 );
               })}
@@ -1704,13 +1730,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
           </div>
         )}
       </section>
-
-      <p className="flex items-center gap-2 px-1 text-xs text-slate-400">
-        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#00FF87]" />
-        <span>
-          Encrypted per-user API vault · Official Adsterra Publisher API v3 stats (USD, CPM, CTR, GEO, Placements &amp; Domains)
-        </span>
-      </p>
+      )}
     </div>
   );
 };
