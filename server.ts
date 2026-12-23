@@ -826,7 +826,7 @@ async function triggerPythonWorkerVisit(
           targetUrl,
           countryCode,
         }),
-        signal: AbortSignal.timeout(35_000),
+        signal: AbortSignal.timeout(60_000),
       });
 
       const workerData = await workerRes.json().catch(() => null);
