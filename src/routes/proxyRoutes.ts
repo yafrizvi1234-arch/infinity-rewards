@@ -27,6 +27,7 @@ import {
   resolveAdapterForRequest,
 } from '../services/proxy/providers.ts';
 import { proxyTestRateLimiter } from '../services/proxy/rateLimiter.ts';
+import { enqueueWorkerVisit } from '../services/proxy/workerQueue.ts';
 
 function handleProxyError(res: Response, error: unknown, fallbackMessage: string): void {
   if (error instanceof DomainError) {
@@ -152,52 +153,54 @@ async function forwardToPythonWorkerVisit(params: {
   status: number;
   data: Record<string, unknown> | null;
 }> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const workerRes = await fetch(`${params.workerUrl}/visit`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': params.workerApiKey,
-        },
-        body: JSON.stringify({
-          targetUrl: params.targetUrl,
-          countryCode: params.countryCode,
-        }),
-        signal: AbortSignal.timeout(60_000),
-      });
+  return enqueueWorkerVisit(`proxy:${params.countryCode}`, async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const workerRes = await fetch(`${params.workerUrl}/visit`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': params.workerApiKey,
+          },
+          body: JSON.stringify({
+            targetUrl: params.targetUrl,
+            countryCode: params.countryCode,
+          }),
+          signal: AbortSignal.timeout(60_000),
+        });
 
-      const workerData = (await workerRes.json().catch(() => null)) as Record<
-        string,
-        unknown
-      > | null;
+        const workerData = (await workerRes.json().catch(() => null)) as Record<
+          string,
+          unknown
+        > | null;
 
-      if (
-        attempt === 0 &&
-        (workerRes.status === 502 || workerRes.status === 503 || workerRes.status === 504)
-      ) {
-        await fetch(`${params.workerUrl}/health`, { signal: AbortSignal.timeout(10_000) }).catch(
-          () => null
-        );
-        continue;
+        if (
+          attempt === 0 &&
+          (workerRes.status === 502 || workerRes.status === 503 || workerRes.status === 504)
+        ) {
+          await fetch(`${params.workerUrl}/health`, { signal: AbortSignal.timeout(10_000) }).catch(
+            () => null
+          );
+          continue;
+        }
+
+        return {
+          ok: workerRes.ok,
+          status: workerRes.status,
+          data: workerData,
+        };
+      } catch (err) {
+        if (attempt === 0) {
+          await fetch(`${params.workerUrl}/health`, { signal: AbortSignal.timeout(10_000) }).catch(
+            () => null
+          );
+          continue;
+        }
+        throw err;
       }
-
-      return {
-        ok: workerRes.ok,
-        status: workerRes.status,
-        data: workerData,
-      };
-    } catch (err) {
-      if (attempt === 0) {
-        await fetch(`${params.workerUrl}/health`, { signal: AbortSignal.timeout(10_000) }).catch(
-          () => null
-        );
-        continue;
-      }
-      throw err;
     }
-  }
-  throw new Error('Failed to communicate with the Python Worker server.');
+    throw new Error('Failed to communicate with the Python Worker server.');
+  });
 }
 
 export function createProxyRouter(): Router {

@@ -382,6 +382,9 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
         mode?: string;
         result?: {
           status?: string;
+          error?: string;
+          exitIp?: string | null;
+          countryRequested?: string;
           proxy_ip_details?: {
             ip?: string;
             country?: string;
@@ -400,14 +403,22 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       });
 
       const details = res?.result?.proxy_ip_details;
-      const exitCountry = details?.country || randomCountry;
-      const exitIp = details?.ip ? ` (${details.ip})` : '';
+      const exitCountry =
+        details?.country || res?.result?.countryRequested || randomCountry;
+      const resolvedIp = details?.ip || res?.result?.exitIp || '';
+      const exitIp = resolvedIp ? ` (${resolvedIp})` : '';
+      const workerError =
+        typeof res?.result?.error === 'string' && res.result.error.trim()
+          ? res.result.error.replace(/\s+/g, ' ').trim().slice(0, 180)
+          : '';
 
       setFeedback({
         type: res?.ok === false ? 'error' : 'success',
         message:
           res?.ok === false
-            ? `Proxy visit failed for "${title}"`
+            ? workerError
+              ? `Proxy visit failed for "${title}" (${exitCountry}): ${workerError}`
+              : `Proxy visit failed for "${title}" (${exitCountry})`
             : `Proxy visit sent for "${title}" via ${exitCountry}${exitIp}`,
       });
     } catch (err) {

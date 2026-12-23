@@ -19,6 +19,7 @@ import {
 } from './src/routes/proxyRoutes.ts';
 // 🆕 Obscura-node browser visit (JS-capable, ~30 MB RAM)
 import { visitWithFreshIdentity } from './src/services/proxy/browserPool.ts';
+import { enqueueWorkerVisitInBackground } from './src/services/proxy/workerQueue.ts';
 
 interface PlacementPreviewItem {
   id: string;
@@ -936,25 +937,15 @@ async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
 }> {
   const { claimed, remainingCredits } = await repo.claimPendingImpressionsForOwner(ownerUid);
   if (claimed.length > 0) {
-    const concurrency = 3;
-    void (async () => {
-      let index = 0;
-      const workers = Array.from(
-        { length: Math.min(concurrency, claimed.length) },
-        async () => {
-          while (index < claimed.length) {
-            const current = claimed[index++];
-            if (current?.targetUrl && /^https?:\/\//i.test(current.targetUrl)) {
-              // 🆕 route through unified engine dispatcher
-              await triggerVisit(current.targetUrl, current.country ?? undefined);
-            }
-          }
-        }
-      );
-      await Promise.all(workers);
-    })().catch((err) => {
-      console.error('[credits] Failed dispatching released pending impressions:', err);
-    });
+    // Strictly sequential (concurrency = 1) with a 1s post-visit cooldown via shared queue
+    for (const current of claimed) {
+      if (current?.targetUrl && /^https?:\/\//i.test(current.targetUrl)) {
+        enqueueWorkerVisitInBackground(
+          `released:${current.country ?? 'RAND'}`,
+          () => triggerVisit(current.targetUrl, current.country ?? undefined)
+        );
+      }
+    }
   }
   return { releasedCount: claimed.length, remainingCredits };
 }
@@ -1321,7 +1312,18 @@ export function createApp() {
 
       let proxyVisit: Record<string, unknown> | null = null;
       if (result.impressionStatus === 'delivered' && targetUrl && /^https?:\/\//i.test(targetUrl)) {
-        proxyVisit = await triggerVisit(targetUrl, requestedCountry);
+        const queuedInfo = enqueueWorkerVisitInBackground(
+          `visit-open:${requestedCountry ?? 'RAND'}`,
+          () => triggerVisit(targetUrl, requestedCountry)
+        );
+        proxyVisit = {
+          ok: queuedInfo.queued,
+          queued: queuedInfo.queued,
+          queuePosition: queuedInfo.queuePosition,
+          cooldownMs: queuedInfo.cooldownMs,
+          mode: VISIT_ENGINE,
+          ...(queuedInfo.queued ? {} : { error: 'Visit queue is currently full.' }),
+        };
       } else if (result.impressionStatus === 'pending') {
         proxyVisit = {
           ok: true,
