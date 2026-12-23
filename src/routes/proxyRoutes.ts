@@ -103,24 +103,32 @@ async function probePythonWorker(): Promise<{
     });
     const latencyMs = Math.max(1, Date.now() - startedAt);
     const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    const hasProxyEnv =
+      typeof data?.has_proxy_env === 'boolean'
+        ? data.has_proxy_env
+        : typeof data?.hasProxyConfig === 'boolean'
+          ? data.hasProxyConfig
+          : null;
+    const workerKeyConfigured =
+      typeof data?.worker_api_key_configured === 'boolean'
+        ? data.worker_api_key_configured
+        : typeof data?.workerApiKeyConfigured === 'boolean'
+          ? data.workerApiKeyConfigured
+          : null;
     if (!res.ok || !data?.ok) {
       return {
         reachable: false,
         latencyMs,
-        hasProxyEnv: typeof data?.has_proxy_env === 'boolean' ? data.has_proxy_env : null,
-        workerKeyConfigured:
-          typeof data?.worker_api_key_configured === 'boolean'
-            ? data.worker_api_key_configured
-            : null,
+        hasProxyEnv,
+        workerKeyConfigured,
         error: `Worker health returned HTTP ${res.status}`,
       };
     }
     return {
       reachable: true,
       latencyMs,
-      hasProxyEnv: typeof data.has_proxy_env === 'boolean' ? data.has_proxy_env : null,
-      workerKeyConfigured:
-        typeof data.worker_api_key_configured === 'boolean' ? data.worker_api_key_configured : null,
+      hasProxyEnv,
+      workerKeyConfigured,
       error: null,
     };
   } catch (err) {
@@ -156,7 +164,7 @@ async function forwardToPythonWorkerVisit(params: {
           targetUrl: params.targetUrl,
           countryCode: params.countryCode,
         }),
-        signal: AbortSignal.timeout(35_000),
+        signal: AbortSignal.timeout(60_000),
       });
 
       const workerData = (await workerRes.json().catch(() => null)) as Record<
