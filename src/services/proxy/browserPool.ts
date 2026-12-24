@@ -57,6 +57,8 @@ interface FingerprintPreset {
   chModel: string;
   chromeMajor: string;
   chromeFull: string;
+  glVendor: string;
+  glRenderer: string;
   width: number;
   height: number;
   deviceScaleFactor: number;
@@ -79,6 +81,8 @@ const DESKTOP_FINGERPRINTS: readonly FingerprintPreset[] = [
     chModel: '',
     chromeMajor: '134',
     chromeFull: '134.0.6998.165',
+    glVendor: 'Google Inc. (Intel)',
+    glRenderer: 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A6) Direct3D11 vs_5_0 ps_5_0, D3D11)',
     width: 1366,
     height: 768,
     deviceScaleFactor: 1,
@@ -99,6 +103,8 @@ const DESKTOP_FINGERPRINTS: readonly FingerprintPreset[] = [
     chModel: '',
     chromeMajor: '135',
     chromeFull: '135.0.7049.84',
+    glVendor: 'Google Inc. (NVIDIA)',
+    glRenderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3050 Direct3D11 vs_5_0 ps_5_0, D3D11)',
     width: 1536,
     height: 864,
     deviceScaleFactor: 1,
@@ -119,6 +125,8 @@ const DESKTOP_FINGERPRINTS: readonly FingerprintPreset[] = [
     chModel: '',
     chromeMajor: '134',
     chromeFull: '134.0.6998.165',
+    glVendor: 'Google Inc. (Apple)',
+    glRenderer: 'ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)',
     width: 1440,
     height: 900,
     deviceScaleFactor: 2,
@@ -139,6 +147,8 @@ const DESKTOP_FINGERPRINTS: readonly FingerprintPreset[] = [
     chModel: '',
     chromeMajor: '133',
     chromeFull: '133.0.6943.142',
+    glVendor: 'Google Inc. (AMD)',
+    glRenderer: 'ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)',
     width: 1920,
     height: 1080,
     deviceScaleFactor: 1,
@@ -162,6 +172,8 @@ const MOBILE_FINGERPRINTS: readonly FingerprintPreset[] = [
     chModel: 'Pixel 8',
     chromeMajor: '134',
     chromeFull: '134.0.6998.135',
+    glVendor: 'Google Inc. (ARM)',
+    glRenderer: 'ANGLE (ARM, Mali-G715, OpenGL ES 3.2)',
     width: 412,
     height: 915,
     deviceScaleFactor: 2,
@@ -182,6 +194,8 @@ const MOBILE_FINGERPRINTS: readonly FingerprintPreset[] = [
     chModel: 'SM-S921B',
     chromeMajor: '135',
     chromeFull: '135.0.7049.79',
+    glVendor: 'Google Inc. (Qualcomm)',
+    glRenderer: 'ANGLE (Qualcomm, Adreno (TM) 750, OpenGL ES 3.2)',
     width: 384,
     height: 854,
     deviceScaleFactor: 3,
@@ -202,6 +216,8 @@ const MOBILE_FINGERPRINTS: readonly FingerprintPreset[] = [
     chModel: '2312DRAABG',
     chromeMajor: '134',
     chromeFull: '134.0.6998.135',
+    glVendor: 'Google Inc. (Qualcomm)',
+    glRenderer: 'ANGLE (Qualcomm, Adreno (TM) 710, OpenGL ES 3.2)',
     width: 393,
     height: 873,
     deviceScaleFactor: 2,
@@ -222,6 +238,8 @@ const MOBILE_FINGERPRINTS: readonly FingerprintPreset[] = [
     chModel: 'SM-A546B',
     chromeMajor: '133',
     chromeFull: '133.0.6943.137',
+    glVendor: 'Google Inc. (ARM)',
+    glRenderer: 'ANGLE (ARM, Mali-G68, OpenGL ES 3.2)',
     width: 390,
     height: 844,
     deviceScaleFactor: 3,
@@ -401,6 +419,18 @@ async function resolveChromiumExecutablePath(): Promise<string> {
   return cachedChromiumPathPromise;
 }
 
+export async function warmChromiumRuntime(): Promise<void> {
+  try {
+    const exe = await resolveChromiumExecutablePath();
+    console.log(`[visit] Real Headless Chrome ready at ${exe}`);
+  } catch (err) {
+    console.warn(
+      '[visit] Chromium warmup failed (Obscura ad-unblocked fallback active):',
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
 async function applyPageFingerprint(
   page: Page,
   fp: FingerprintPreset,
@@ -467,6 +497,9 @@ async function applyPageFingerprint(
         dpr: number;
         hc: number;
         dm: number;
+        isMobile: boolean;
+        glVendor: string;
+        glRenderer: string;
       }) => {
         try {
           Object.defineProperty(Navigator.prototype, 'webdriver', {
@@ -517,6 +550,82 @@ async function applyPageFingerprint(
             get: () => meta.dpr,
             configurable: true,
           });
+
+          // Provide realistic window.chrome object absent in chrome-headless-shell
+          const winAny = window as unknown as Record<string, unknown>;
+          if (!winAny.chrome) {
+            winAny.chrome = {
+              app: { isInstalled: false },
+              runtime: {},
+              csi: () => ({}),
+              loadTimes: () => ({}),
+            };
+          }
+
+          // Realistic Chrome Desktop PDF plugins (Mobile Chrome naturally has 0 plugins)
+          if (!meta.isMobile && navigator.plugins.length === 0) {
+            const pdfNames = [
+              'PDF Viewer',
+              'Chrome PDF Viewer',
+              'Chromium PDF Viewer',
+              'Microsoft Edge PDF Viewer',
+              'WebKit built-in PDF',
+            ];
+            const fakePlugins = pdfNames.map((name) => ({
+              name,
+              filename: 'internal-pdf-viewer',
+              description: 'Portable Document Format',
+              length: 2,
+            }));
+            Object.defineProperty(fakePlugins, 'item', {
+              value: (idx: number) => fakePlugins[idx] ?? null,
+            });
+            Object.defineProperty(fakePlugins, 'namedItem', {
+              value: (name: string) => fakePlugins.find((p) => p.name === name) ?? null,
+            });
+            Object.defineProperty(navigator, 'plugins', {
+              get: () => fakePlugins,
+              configurable: true,
+            });
+            const fakeMimes = [
+              { type: 'application/pdf', suffixes: 'pdf', description: 'Portable Document Format' },
+              { type: 'text/pdf', suffixes: 'pdf', description: 'Portable Document Format' },
+            ];
+            Object.defineProperty(navigator, 'mimeTypes', {
+              get: () => fakeMimes,
+              configurable: true,
+            });
+          }
+
+          // Override SwiftShader headless WebGL strings with realistic GPU matched to device preset
+          const patchWebGL = (proto: Record<string, unknown> | undefined) => {
+            if (!proto || typeof proto.getParameter !== 'function') return;
+            const origGetParam = proto.getParameter as (pname: number) => unknown;
+            proto.getParameter = function (pname: number) {
+              if (pname === 37445) return meta.glVendor;
+              if (pname === 37446) return meta.glRenderer;
+              return origGetParam.call(this, pname);
+            };
+          };
+          if (typeof WebGLRenderingContext !== 'undefined') {
+            patchWebGL(WebGLRenderingContext.prototype as unknown as Record<string, unknown>);
+          }
+          if (typeof WebGL2RenderingContext !== 'undefined') {
+            patchWebGL(WebGL2RenderingContext.prototype as unknown as Record<string, unknown>);
+          }
+
+          // Clean navigator.connection hint
+          if (!(navigator as unknown as Record<string, unknown>).connection) {
+            Object.defineProperty(navigator, 'connection', {
+              get: () => ({
+                effectiveType: '4g',
+                rtt: 50,
+                downlink: 10,
+                saveData: false,
+              }),
+              configurable: true,
+            });
+          }
         } catch {
           // Ignore non-configurable hosts safely
         }
@@ -530,6 +639,9 @@ async function applyPageFingerprint(
         dpr: fp.deviceScaleFactor,
         hc: fp.hardwareConcurrency,
         dm: fp.deviceMemory,
+        isMobile: fp.isMobile,
+        glVendor: fp.glVendor,
+        glRenderer: fp.glRenderer,
       }
     );
   } catch {

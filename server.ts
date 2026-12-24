@@ -17,11 +17,12 @@ import {
   createProxyRouter,
   handleAdminProxyStatsRequest,
 } from './src/routes/proxyRoutes.ts';
-// 🆕 Obscura-node browser visit (JS-capable headless browser with stealth + proxy)
+// Real Headless Chrome (@sparticuz/chromium) + Obscura ad-unblocked fallback browser visit
 import {
   type DeviceProfileOption,
   isObscuraProxyConfigured,
   visitWithFreshIdentity,
+  warmChromiumRuntime,
 } from './src/services/proxy/browserPool.ts';
 import { enqueueWorkerVisitInBackground } from './src/services/proxy/workerQueue.ts';
 
@@ -2183,6 +2184,9 @@ async function startServer() {
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`INFINITY REWARDS server listening on http://0.0.0.0:${PORT}`);
     console.log(`[visit] engine=${VISIT_ENGINE} (set VISIT_ENGINE=chromium|obscura|hybrid|python)`);
+    if (VISIT_ENGINE === 'chromium' || VISIT_ENGINE === 'obscura' || VISIT_ENGINE === 'hybrid') {
+      void warmChromiumRuntime();
+    }
   });
 }
 

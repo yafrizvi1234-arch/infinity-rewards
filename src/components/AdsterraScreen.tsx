@@ -402,6 +402,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       const res = await apiRequest<{
         ok?: boolean;
         mode?: string;
+        engineUsed?: string;
         result?: {
           status?: string;
           error?: string;
@@ -432,6 +433,12 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       const resolvedIp = details?.ip || res?.result?.exitIp || '';
       const exitIp = resolvedIp ? ` (${resolvedIp})` : '';
       const deviceTag = res?.result?.deviceLabel ? ` · ${res.result.deviceLabel}` : '';
+      const engineTag =
+        res?.engineUsed === 'chromium'
+          ? ' · Chrome TLS'
+          : res?.engineUsed === 'obscura-unblocked'
+            ? ' · Obscura'
+            : '';
       const workerError =
         typeof res?.result?.error === 'string' && res.result.error.trim()
           ? res.result.error.replace(/\s+/g, ' ').trim().slice(0, 180)
@@ -444,7 +451,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
             ? workerError
               ? `Proxy visit failed for "${title}" (${exitCountry}): ${workerError}`
               : `Proxy visit failed for "${title}" (${exitCountry})`
-            : `Proxy visit sent for "${title}" via ${exitCountry}${exitIp}${deviceTag}`,
+            : `Proxy visit sent for "${title}" via ${exitCountry}${exitIp}${deviceTag}${engineTag}`,
       });
     } catch (err) {
       setFeedback({
