@@ -6,7 +6,7 @@ import {
   ShieldCheck, SkipForward, Sparkles, Timer, Users, Wifi, X,
 } from 'lucide-react';
 import { clampSafeCooldownSec, formatCooldownDuration } from '../services/linkService';
-import { ManagedLink, VisitMode, VisitPacingMode, VisitTab } from '../types';
+import { ManagedLink, ProxyDeviceProfile, VisitMode, VisitPacingMode, VisitTab } from '../types';
 
 export interface AutoVisitQueueItem {
   id: string; title: string; url: string; domain: string; category: string;
@@ -28,6 +28,7 @@ interface BottomVisitDockProps {
   nowMs: number;
   visitorGeoCode?: string;
   visitPacing?: VisitPacingMode;
+  deviceProfile?: ProxyDeviceProfile;
   autoSkipSlowLinks?: boolean;
   onChangeVisitMode?: (mode: VisitMode) => void;
   onCompleteLinkVisit: (item: AutoVisitQueueItem, dwellSec?: number) => Promise<void>;
@@ -164,7 +165,7 @@ const ProgressRing: React.FC<{
 export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
   isOpen, links, initialLinkId, preferredBatchIds, sessionNonce,
   isMulti5Active, multi5DaysLeft, visitMode, cooldowns, nowMs,
-  visitorGeoCode = 'XX', visitPacing = 'normal', onChangeVisitMode, onCompleteLinkVisit,
+  visitorGeoCode = 'XX', visitPacing = 'normal', deviceProfile = 'mixed', onChangeVisitMode, onCompleteLinkVisit,
   onOpenProLocked, onClose,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -693,7 +694,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                             </span>
                             <span className="inline-flex items-center gap-1 rounded-md border border-[#B84DFF]/45 bg-[#B84DFF]/12 px-1.5 py-0.5 text-[10px] font-semibold text-[#D8B4FE]">
                               <Fingerprint className="h-3 w-3" />
-                              TLS: Chrome 110
+                              Obscura · Real JS ({deviceProfile === 'mobile' ? 'Mobile' : deviceProfile === 'desktop' ? 'Desktop' : 'Mixed'})
                             </span>
                           </div>
                           <p className="mt-1.5 truncate text-sm font-bold text-white">{item.domain || item.title}</p>

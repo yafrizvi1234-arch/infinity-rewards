@@ -1050,6 +1050,7 @@ export default function App() {
           await recordExternalLinkOpen({
             uid: authUser.uid,
             link: item.managedLink,
+            deviceProfile: userSettings.deviceProfile,
           });
         } catch (err) {
           console.warn('External link open log skipped:', err);
@@ -1120,7 +1121,7 @@ export default function App() {
         throw visitError;
       }
     },
-    [authUser]
+    [authUser, userSettings.deviceProfile]
   );
 
   const handleReportLink = async (link: ManagedLink, reason: string) => {
@@ -2511,6 +2512,7 @@ export default function App() {
         nowMs={nowMs}
         visitorGeoCode={visitorGeoCode}
         visitPacing={userSettings.visitPacing}
+        deviceProfile={userSettings.deviceProfile}
         autoSkipSlowLinks={userSettings.autoSkipSlowLinks}
         onChangeVisitMode={(mode) => {
           if (mode === 'multi' && !isMulti5Active) {

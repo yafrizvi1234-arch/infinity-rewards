@@ -17,8 +17,12 @@ import {
   createProxyRouter,
   handleAdminProxyStatsRequest,
 } from './src/routes/proxyRoutes.ts';
-// 🆕 Obscura-node browser visit (JS-capable, ~30 MB RAM)
-import { visitWithFreshIdentity } from './src/services/proxy/browserPool.ts';
+// 🆕 Obscura-node browser visit (JS-capable headless browser with stealth + proxy)
+import {
+  type DeviceProfileOption,
+  isObscuraProxyConfigured,
+  visitWithFreshIdentity,
+} from './src/services/proxy/browserPool.ts';
 import { enqueueWorkerVisitInBackground } from './src/services/proxy/workerQueue.ts';
 
 interface PlacementPreviewItem {
@@ -98,12 +102,12 @@ const WORKER_COUNTRIES = [
   'AT', 'IE', 'BG', 'BR', 'CL', 'DJ', 'HK', 'JP', 'SG', 'MM',
 ] as const;
 
-// 🆕 Visit engine selector: 'python' | 'obscura' | 'hybrid'
+// 🆕 Visit engine selector: 'obscura' (default) | 'hybrid' | 'python'
 type VisitEngine = 'python' | 'obscura' | 'hybrid';
 const VISIT_ENGINE: VisitEngine = (() => {
-  const raw = (process.env.VISIT_ENGINE || 'python').toLowerCase().trim();
-  if (raw === 'obscura' || raw === 'hybrid') return raw;
-  return 'python';
+  const raw = (process.env.VISIT_ENGINE || 'obscura').toLowerCase().trim();
+  if (raw === 'python' || raw === 'hybrid') return raw;
+  return 'obscura';
 })();
 
 let fallbackEphemeralKey: Buffer | null = null;
@@ -876,7 +880,8 @@ async function triggerPythonWorkerVisit(
  */
 async function triggerObscuraBrowserVisit(
   targetUrl: string,
-  requestedCountry?: unknown
+  requestedCountry?: unknown,
+  deviceProfile: DeviceProfileOption = 'mixed'
 ): Promise<Record<string, unknown>> {
   if (!/^https?:\/\//i.test(targetUrl)) {
     return {
@@ -889,7 +894,7 @@ async function triggerObscuraBrowserVisit(
   const countryCode = pickVisitCountry(requestedCountry);
 
   try {
-    const result = await visitWithFreshIdentity(targetUrl, countryCode);
+    const result = await visitWithFreshIdentity(targetUrl, countryCode, deviceProfile);
     return {
       ok: result.status === 'success',
       mode: 'obscura-browser',
@@ -897,7 +902,11 @@ async function triggerObscuraBrowserVisit(
       countryRequested: countryCode,
       latencyMs: result.latencyMs,
       exitIp: result.exitIp,
+      exitCountry: result.exitCountry,
+      exitCity: result.exitCity,
+      deviceLabel: result.deviceLabel,
       finalUrl: result.finalUrl,
+      error: result.error,
     };
   } catch (err) {
     return {
@@ -911,24 +920,29 @@ async function triggerObscuraBrowserVisit(
 
 /**
  * 🆕 Unified dispatcher — obeys VISIT_ENGINE env var.
- *  - 'python'  (default): Python Worker (curl_cffi) only
- *  - 'obscura' : Obscura-node browser only (JS-capable)
- *  - 'hybrid'  : Try Python Worker first; fall back to Obscura on failure
+ *  - 'obscura' (default): Obscura-node headless browser (real JS + fingerprint + proxy)
+ *  - 'hybrid'  : Try Obscura first; fall back to Python Worker on failure
+ *  - 'python'  : Python Worker (curl_cffi) only
  */
 async function triggerVisit(
   targetUrl: string,
-  requestedCountry?: unknown
+  requestedCountry?: unknown,
+  deviceProfile: DeviceProfileOption = 'mixed'
 ): Promise<Record<string, unknown>> {
-  if (VISIT_ENGINE === 'obscura') {
-    return triggerObscuraBrowserVisit(targetUrl, requestedCountry);
+  if (VISIT_ENGINE === 'python') {
+    return triggerPythonWorkerVisit(targetUrl, requestedCountry);
   }
   if (VISIT_ENGINE === 'hybrid') {
+    const browserResult = await triggerObscuraBrowserVisit(
+      targetUrl,
+      requestedCountry,
+      deviceProfile
+    );
+    if (browserResult.ok) return browserResult;
     const pyResult = await triggerPythonWorkerVisit(targetUrl, requestedCountry);
-    if (pyResult.ok) return pyResult;
-    const browserResult = await triggerObscuraBrowserVisit(targetUrl, requestedCountry);
-    return { ...browserResult, fallbackFrom: 'python' };
+    return { ...pyResult, fallbackFrom: 'obscura' };
   }
-  return triggerPythonWorkerVisit(targetUrl, requestedCountry);
+  return triggerObscuraBrowserVisit(targetUrl, requestedCountry, deviceProfile);
 }
 
 async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
@@ -991,6 +1005,7 @@ export function createApp() {
     res.json({
       ok: true,
       visitEngine: VISIT_ENGINE,
+      obscuraConfigured: isObscuraProxyConfigured(),
     });
   });
 
@@ -1331,6 +1346,12 @@ export function createApp() {
       const targetUrl = String(req.body?.url || '').trim();
       const requestedCountry =
         typeof req.body?.country === 'string' ? req.body.country : undefined;
+      const rawDevice =
+        typeof req.body?.deviceProfile === 'string'
+          ? req.body.deviceProfile.toLowerCase().trim()
+          : 'mixed';
+      const deviceProfile: DeviceProfileOption =
+        rawDevice === 'mobile' || rawDevice === 'desktop' ? rawDevice : 'mixed';
 
       const result = await repo.recordExternalLinkOpen({
         uid: req.verifiedUser!.uid,
@@ -1351,7 +1372,7 @@ export function createApp() {
       if (result.impressionStatus === 'delivered' && targetUrl && /^https?:\/\//i.test(targetUrl)) {
         const queuedInfo = enqueueWorkerVisitInBackground(
           `visit-open:${requestedCountry ?? 'RAND'}`,
-          () => triggerVisit(targetUrl, requestedCountry)
+          () => triggerVisit(targetUrl, requestedCountry, deviceProfile)
         );
         proxyVisit = {
           ok: queuedInfo.queued,

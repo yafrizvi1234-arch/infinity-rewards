@@ -27,6 +27,10 @@ import {
   resolveAdapterForRequest,
 } from '../services/proxy/providers.ts';
 import { proxyTestRateLimiter } from '../services/proxy/rateLimiter.ts';
+import {
+  type DeviceProfileOption,
+  visitWithFreshIdentity,
+} from '../services/proxy/browserPool.ts';
 import { enqueueWorkerVisit } from '../services/proxy/workerQueue.ts';
 
 function handleProxyError(res: Response, error: unknown, fallbackMessage: string): void {
@@ -402,7 +406,7 @@ export function createProxyRouter(): Router {
         return;
       }
 
-      // Python Worker-এ ফরওয়ার্ড
+      // Obscura / Python Worker-এ ফরওয়ার্ড
       const rawTargetUrl = getRawTargetUrl(body);
       if (rawTargetUrl) {
         if (!isValidHttpUrl(rawTargetUrl)) {
@@ -410,11 +414,50 @@ export function createProxyRouter(): Router {
           return;
         }
 
+        const rawEngine = (process.env.VISIT_ENGINE || 'obscura').toLowerCase().trim();
+        const rawDevice =
+          typeof body.deviceProfile === 'string' ? body.deviceProfile.toLowerCase().trim() : 'mixed';
+        const deviceProfile: DeviceProfileOption =
+          rawDevice === 'mobile' || rawDevice === 'desktop' ? rawDevice : 'mixed';
+
+        if (rawEngine === 'obscura' || rawEngine === 'hybrid') {
+          const browserRes = await enqueueWorkerVisit(
+            `proxy-obscura:${country.code}`,
+            () => visitWithFreshIdentity(rawTargetUrl, country.code, deviceProfile)
+          );
+
+          if (browserRes.status === 'success' || rawEngine === 'obscura') {
+            res.status(browserRes.status === 'success' ? 200 : 502).json({
+              ok: browserRes.status === 'success',
+              mode: 'obscura-browser',
+              fallbackNote: null,
+              result: {
+                status: browserRes.status,
+                error: browserRes.error,
+                httpStatus: browserRes.httpStatus,
+                latencyMs: browserRes.latencyMs,
+                exitIp: browserRes.exitIp,
+                countryRequested: country.code,
+                deviceLabel: browserRes.deviceLabel,
+                finalUrl: browserRes.finalUrl,
+                proxy_ip_details: {
+                  ip: browserRes.exitIp ?? undefined,
+                  country: browserRes.exitCountry || country.code,
+                  city: browserRes.exitCity ?? undefined,
+                  isp: browserRes.exitIsp ?? undefined,
+                },
+              },
+              quota: quotaBefore,
+            });
+            return;
+          }
+        }
+
         const workerUrl = process.env.PYTHON_WORKER_URL?.trim().replace(/\/$/, '');
         const workerApiKey = process.env.WORKER_API_KEY?.trim();
         if (!workerUrl || !workerApiKey) {
           res.status(500).json({
-            error: 'Python Worker config missing (PYTHON_WORKER_URL / WORKER_API_KEY).',
+            error: 'Proxy visit engine config missing (PROXY_HOST/PORT or PYTHON_WORKER_URL).',
           });
           return;
         }

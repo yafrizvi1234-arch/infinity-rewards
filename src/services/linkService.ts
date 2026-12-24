@@ -242,8 +242,9 @@ export async function deleteLinkSecure(params: {
 export async function recordExternalLinkOpen(params: {
   uid: string;
   link: ManagedLink;
+  deviceProfile?: 'mixed' | 'mobile' | 'desktop';
 }): Promise<string> {
-  // প্রতিবার সম্পূর্ণ র‍্যান্ডম দেশ বেছে Python Worker + Rainproxy-তে পাঠানো হচ্ছে।
+  // প্রতিবার সম্পূর্ণ র‍্যান্ডম দেশ বেছে Obscura + Rainproxy-তে পাঠানো হচ্ছে।
   // Rainproxy নিজেই প্রতি নতুন কানেকশনে নতুন আইপি (রোটেটিং রেসিডেন্সিয়াল) দেবে।
   const randomCountry = pickRandomProxyCountry();
 
@@ -259,6 +260,7 @@ export async function recordExternalLinkOpen(params: {
         domain: params.link.domain,
         url: params.link.url,
         country: randomCountry,
+        deviceProfile: params.deviceProfile ?? 'mixed',
         cooldownSec: clampSafeCooldownSec(params.link.cooldownSec),
       },
     }
