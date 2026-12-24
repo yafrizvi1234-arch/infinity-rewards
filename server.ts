@@ -102,12 +102,12 @@ const WORKER_COUNTRIES = [
   'AT', 'IE', 'BG', 'BR', 'CL', 'DJ', 'HK', 'JP', 'SG', 'MM',
 ] as const;
 
-// 🆕 Visit engine selector: 'obscura' (default) | 'hybrid' | 'python'
-type VisitEngine = 'python' | 'obscura' | 'hybrid';
+// 🆕 Visit engine selector: 'chromium' (default: Real Chrome TLS + Obscura unblocked fallback) | 'obscura' | 'hybrid' | 'python'
+type VisitEngine = 'python' | 'obscura' | 'hybrid' | 'chromium';
 const VISIT_ENGINE: VisitEngine = (() => {
-  const raw = (process.env.VISIT_ENGINE || 'obscura').toLowerCase().trim();
-  if (raw === 'python' || raw === 'hybrid') return raw;
-  return 'obscura';
+  const raw = (process.env.VISIT_ENGINE || 'chromium').toLowerCase().trim();
+  if (raw === 'python' || raw === 'hybrid' || raw === 'obscura') return raw;
+  return 'chromium';
 })();
 
 let fallbackEphemeralKey: Buffer | null = null;
@@ -874,9 +874,8 @@ async function triggerPythonWorkerVisit(
 }
 
 /**
- * 🆕 Obscura-node headless browser visit.
- * Runs real JavaScript (unlike curl_cffi) with built-in stealth + proxy,
- * so Adsterra's JS-driven impression tracker can execute.
+ * 🆕 Real Headless Chrome (@sparticuz/chromium) + Obscura (ad-unblocked) fallback visit.
+ * Runs real JavaScript with genuine Chrome BoringSSL TLS, zero ad-blocking, and residential proxy.
  */
 async function triggerObscuraBrowserVisit(
   targetUrl: string,
@@ -897,7 +896,8 @@ async function triggerObscuraBrowserVisit(
     const result = await visitWithFreshIdentity(targetUrl, countryCode, deviceProfile);
     return {
       ok: result.status === 'success',
-      mode: 'obscura-browser',
+      mode: result.engineUsed === 'chromium' ? 'chromium-browser' : 'obscura-browser',
+      engineUsed: result.engineUsed,
       httpStatus: result.httpStatus,
       countryRequested: countryCode,
       latencyMs: result.latencyMs,
@@ -911,9 +911,9 @@ async function triggerObscuraBrowserVisit(
   } catch (err) {
     return {
       ok: false,
-      mode: 'obscura-browser',
+      mode: 'chromium-browser',
       countryRequested: countryCode,
-      error: err instanceof Error ? err.message : 'Obscura browser visit failed.',
+      error: err instanceof Error ? err.message : 'Browser proxy visit failed.',
     };
   }
 }
@@ -1005,7 +1005,9 @@ export function createApp() {
     res.json({
       ok: true,
       visitEngine: VISIT_ENGINE,
+      chromiumConfigured: isObscuraProxyConfigured(),
       obscuraConfigured: isObscuraProxyConfigured(),
+      adBlockingDisabled: true,
     });
   });
 
@@ -2180,7 +2182,7 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`INFINITY REWARDS server listening on http://0.0.0.0:${PORT}`);
-    console.log(`[visit] engine=${VISIT_ENGINE} (set VISIT_ENGINE=python|obscura|hybrid)`);
+    console.log(`[visit] engine=${VISIT_ENGINE} (set VISIT_ENGINE=chromium|obscura|hybrid|python)`);
   });
 }
 

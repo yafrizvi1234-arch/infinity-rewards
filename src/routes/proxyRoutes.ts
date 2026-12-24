@@ -414,22 +414,23 @@ export function createProxyRouter(): Router {
           return;
         }
 
-        const rawEngine = (process.env.VISIT_ENGINE || 'obscura').toLowerCase().trim();
+        const rawEngine = (process.env.VISIT_ENGINE || 'chromium').toLowerCase().trim();
         const rawDevice =
           typeof body.deviceProfile === 'string' ? body.deviceProfile.toLowerCase().trim() : 'mixed';
         const deviceProfile: DeviceProfileOption =
           rawDevice === 'mobile' || rawDevice === 'desktop' ? rawDevice : 'mixed';
 
-        if (rawEngine === 'obscura' || rawEngine === 'hybrid') {
+        if (rawEngine === 'chromium' || rawEngine === 'obscura' || rawEngine === 'hybrid') {
           const browserRes = await enqueueWorkerVisit(
-            `proxy-obscura:${country.code}`,
+            `proxy-browser:${country.code}`,
             () => visitWithFreshIdentity(rawTargetUrl, country.code, deviceProfile)
           );
 
-          if (browserRes.status === 'success' || rawEngine === 'obscura') {
+          if (browserRes.status === 'success' || rawEngine === 'chromium' || rawEngine === 'obscura') {
             res.status(browserRes.status === 'success' ? 200 : 502).json({
               ok: browserRes.status === 'success',
-              mode: 'obscura-browser',
+              mode: browserRes.engineUsed === 'chromium' ? 'chromium-browser' : 'obscura-browser',
+              engineUsed: browserRes.engineUsed,
               fallbackNote: null,
               result: {
                 status: browserRes.status,

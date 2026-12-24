@@ -694,7 +694,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                             </span>
                             <span className="inline-flex items-center gap-1 rounded-md border border-[#B84DFF]/45 bg-[#B84DFF]/12 px-1.5 py-0.5 text-[10px] font-semibold text-[#D8B4FE]">
                               <Fingerprint className="h-3 w-3" />
-                              Obscura · Real JS ({deviceProfile === 'mobile' ? 'Mobile' : deviceProfile === 'desktop' ? 'Desktop' : 'Mixed'})
+                              Chrome TLS · Real JS ({deviceProfile === 'mobile' ? 'Mobile' : deviceProfile === 'desktop' ? 'Desktop' : 'Mixed'})
                             </span>
                           </div>
                           <p className="mt-1.5 truncate text-sm font-bold text-white">{item.domain || item.title}</p>
