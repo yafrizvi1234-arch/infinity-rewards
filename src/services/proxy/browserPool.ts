@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import chromium from '@sparticuz/chromium';
-import puppeteer, { type Browser, type Page, type Target } from 'puppeteer-core';
+import puppeteer, {
+  type Browser,
+  type HTTPResponse,
+  type Page,
+  type Target,
+} from 'puppeteer-core';
 
 const require = createRequire(import.meta.url);
 
@@ -702,21 +707,49 @@ async function runChromiumVisit(
     const page = await browser.newPage();
     await applyPageFingerprint(page, fp, languages, timezone, proxyCfg);
 
+    // Track main-frame HTTP status in case full `load` waits on a heavy trailing ad asset.
+    let lastMainStatus = 0;
+    let hasMainNavigated = false;
+    const onResponse = (res: HTTPResponse) => {
+      try {
+        if (res.frame() === page.mainFrame()) {
+          const st = res.status();
+          if (st > 0) {
+            lastMainStatus = st;
+            hasMainNavigated = true;
+          }
+        }
+      } catch {
+        // ignore detached frame access
+      }
+    };
+    page.on('response', onResponse);
+
     let response = null;
+    let loadTimedOut = false;
     try {
       response = await page.goto(targetUrl, {
         waitUntil: 'load',
-        timeout: 28_000,
+        timeout: 35_000,
       });
-    } catch {
-      response = await page.goto(targetUrl, {
-        waitUntil: 'domcontentloaded',
-        timeout: 15_000,
-      });
+    } catch (navErr) {
+      const msg = navErr instanceof Error ? navErr.message : String(navErr);
+      const currentUrl = page.url();
+      const loadedIntoPage =
+        hasMainNavigated || (Boolean(currentUrl) && !currentUrl.startsWith('about:blank'));
+      if (loadedIntoPage && /timeout/i.test(msg)) {
+        // Page already navigated; avoid re-navigating from scratch for 15s and let open page finish.
+        loadTimedOut = true;
+      } else {
+        throw navErr;
+      }
+    } finally {
+      page.off('response', onResponse);
     }
 
-    // Real JS execution settle + natural scrolling dwell (3.5s - 6s) so ad pixels/redirects complete
-    await sleep(2000 + Math.floor(Math.random() * 1200));
+    // Real JS execution settle + natural scrolling dwell so ad pixels/redirects complete.
+    // When full `load` timed out on a trailing heavy asset, grant extra settle time on the open page.
+    await sleep((loadTimedOut ? 5500 : 2000) + Math.floor(Math.random() * 1400));
     const scrollCount = 2 + Math.floor(Math.random() * 3);
     for (let i = 0; i < scrollCount; i += 1) {
       await page
@@ -726,7 +759,7 @@ async function runChromiumVisit(
     }
 
     const finalUrl = page.url();
-    const httpStatus = response?.status() ?? 0;
+    const httpStatus = response?.status() ?? lastMainStatus;
 
     // Best-effort exit IP & GEO verification in the same proxy session
     let exitIp: string | null = null;
@@ -735,7 +768,7 @@ async function runChromiumVisit(
     let exitIsp: string | null = null;
     try {
       await page.goto('https://ipwho.is/', {
-        waitUntil: 'load',
+        waitUntil: 'domcontentloaded',
         timeout: 12_000,
       });
       const bodyText = await page.evaluate(() => document.body.innerText);
