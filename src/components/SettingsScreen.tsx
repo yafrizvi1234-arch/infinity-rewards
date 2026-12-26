@@ -36,6 +36,8 @@ interface SettingsScreenProps {
   userEmail: string | null | undefined;
   userSettings: UserSettings;
   systemSettings: AdminSystemSettings;
+  keepScreenOn?: boolean;
+  onToggleKeepScreenOn?: (next: boolean) => void;
   activities: ActivityRecord[];
   myLinkVisits: LinkVisitRecord[];
   onBack: () => void;
@@ -139,6 +141,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   userEmail,
   userSettings,
   systemSettings,
+  keepScreenOn = true,
+  onToggleKeepScreenOn,
   activities,
   myLinkVisits,
   onBack,
@@ -626,6 +630,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             accent="green"
             onChange={(val) => setDraft((p) => ({ ...p, autoPublishSmartlinks: val }))}
           />
+
+          {onToggleKeepScreenOn && (
+            <ToggleRow
+              title="Keep Mobile Screen Awake (Prevent Screen Lock)"
+              description="Uses browser Screen Wake Lock so your phone display does not lock or dim out while working inside the app."
+              checked={keepScreenOn}
+              accent="amber"
+              onChange={(val) => onToggleKeepScreenOn(val)}
+            />
+          )}
 
           <div className="flex justify-end pt-1">
             <button

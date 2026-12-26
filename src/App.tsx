@@ -117,6 +117,11 @@ import {
 } from './types';
 
 import { validateAndNormalizeUrl } from './utils/urlValidator';
+import {
+  readKeepScreenOnPref,
+  useScreenWakeLock,
+  writeKeepScreenOnPref,
+} from './hooks/useScreenWakeLock';
 
 const STORAGE_PREFIX = 'infinity_rewards_phase4_v1';
 const SUPPRESSED_AUTOPUBLISH_PREFIX = 'infinity_rewards_suppressed_autopublish_v1';
@@ -320,10 +325,19 @@ export default function App() {
     setIsProModalOpen(true);
   }, []);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [keepScreenOn, setKeepScreenOn] = useState<boolean>(() => readKeepScreenOnPref());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+
+  const handleToggleKeepScreenOn = useCallback((next: boolean) => {
+    setKeepScreenOn(next);
+    writeKeepScreenOnPref(next);
+    setToastMessage(next ? 'Screen Wake Lock enabled — display stays awake.' : 'Screen Wake Lock paused.');
+  }, []);
+
+  useScreenWakeLock(keepScreenOn);
 
   // Race-condition & token-refresh loop guards for async email-based admin checks
   const adminCheckSeqRef = useRef(0);
@@ -2431,6 +2445,8 @@ export default function App() {
                   userEmail={authUser.email}
                   userSettings={userSettings}
                   systemSettings={systemSettings}
+                  keepScreenOn={keepScreenOn}
+                  onToggleKeepScreenOn={handleToggleKeepScreenOn}
                   activities={activities}
                   myLinkVisits={myLinkVisits}
                   onBack={() =>
@@ -2514,6 +2530,8 @@ export default function App() {
         visitPacing={userSettings.visitPacing}
         deviceProfile={userSettings.deviceProfile}
         autoSkipSlowLinks={userSettings.autoSkipSlowLinks}
+        keepScreenOn={keepScreenOn}
+        onToggleKeepScreenOn={handleToggleKeepScreenOn}
         onChangeVisitMode={(mode) => {
           if (mode === 'multi' && !isMulti5Active) {
             openCheckoutModal('multi_5');

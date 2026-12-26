@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   CheckCircle2, ChevronDown, ChevronUp, Clock, Fingerprint, Globe,
-  Layers, Loader2, Maximize2, Minimize2, Pause, Play, Route,
-  ShieldCheck, SkipForward, Sparkles, Timer, Users, Wifi, X,
+  Layers, Loader2, Maximize2, Minimize2, Moon, Pause, Play, Route,
+  ShieldCheck, SkipForward, Sparkles, Sun, Timer, Users, Wifi, X,
 } from 'lucide-react';
 import { clampSafeCooldownSec, formatCooldownDuration } from '../services/linkService';
 import { ManagedLink, ProxyDeviceProfile, VisitMode, VisitPacingMode, VisitTab } from '../types';
@@ -30,6 +30,8 @@ interface BottomVisitDockProps {
   visitPacing?: VisitPacingMode;
   deviceProfile?: ProxyDeviceProfile;
   autoSkipSlowLinks?: boolean;
+  keepScreenOn?: boolean;
+  onToggleKeepScreenOn?: (next: boolean) => void;
   onChangeVisitMode?: (mode: VisitMode) => void;
   onCompleteLinkVisit: (item: AutoVisitQueueItem, dwellSec?: number) => Promise<void>;
   onOpenProLocked: () => void;
@@ -165,7 +167,8 @@ const ProgressRing: React.FC<{
 export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
   isOpen, links, initialLinkId, preferredBatchIds, sessionNonce,
   isMulti5Active, multi5DaysLeft, visitMode, cooldowns, nowMs,
-  visitorGeoCode = 'XX', visitPacing = 'normal', deviceProfile = 'mixed', onChangeVisitMode, onCompleteLinkVisit,
+  visitorGeoCode = 'XX', visitPacing = 'normal', deviceProfile = 'mixed',
+  keepScreenOn = true, onToggleKeepScreenOn, onChangeVisitMode, onCompleteLinkVisit,
   onOpenProLocked, onClose,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -589,6 +592,22 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                     5x PRO
                   </button>
                 )
+              )}
+
+              {onToggleKeepScreenOn && (
+                <button
+                  type="button"
+                  onClick={() => onToggleKeepScreenOn(!keepScreenOn)}
+                  title={keepScreenOn ? 'Screen Wake Lock: ON (keeps mobile screen awake)' : 'Screen Wake Lock: OFF'}
+                  aria-label={keepScreenOn ? 'Disable keep screen awake' : 'Enable keep screen awake'}
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg border transition-colors ${
+                    keepScreenOn
+                      ? 'border-[#FFB800]/55 bg-[#FFB800]/18 text-[#FFD166] hover:bg-[#FFB800]/25'
+                      : 'border-white/10 bg-white/5 text-slate-400 hover:bg-white/10'
+                  }`}
+                >
+                  {keepScreenOn ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                </button>
               )}
 
               <button type="button" onClick={() => setIsPaused((p) => !p)} aria-label={isPaused ? 'Resume auto visit' : 'Pause auto visit'} className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10">
