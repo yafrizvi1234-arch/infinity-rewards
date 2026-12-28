@@ -1322,10 +1322,11 @@ export async function getApprovedLinks() {
         )
       )
       .orderBy(desc(links.isHttps), desc(links.updatedAt))
-      .limit(200);
+      .limit(500);
 
     const ownerIds = Array.from(new Set(rows.map((r) => r.ownerId)));
     const pausedOwners = new Set<string>();
+    const ownerCredits = new Map<string, number>();
     if (ownerIds.length > 0) {
       const ownerRows = await db
         .select({
@@ -1337,19 +1338,80 @@ export async function getApprovedLinks() {
         .where(inArray(users.uid, ownerIds));
 
       for (const owner of ownerRows) {
+        const credits = Math.max(0, owner.visitCredits ?? 0);
+        ownerCredits.set(owner.uid, credits);
         const cfg = sanitizeUserSettings(owner.settings);
-        if (cfg.pauseLinksWhenLowCredits && (owner.visitCredits ?? 0) <= cfg.minCreditsToKeepLive) {
+        if (cfg.pauseLinksWhenLowCredits && credits <= cfg.minCreditsToKeepLive) {
           pausedOwners.add(owner.uid);
         }
       }
     }
 
-    return rows
-      .filter((r) => !pausedOwners.has(r.ownerId))
-      .map((r) => ({
-        ...mapLinkRow(r),
-        status: 'approved' as const,
-      }));
+    const activeRows = rows.filter((r) => !pausedOwners.has(r.ownerId));
+
+    // Group active links by owner and sum delivered impressions per owner for fair rotation
+    const byOwner = new Map<string, typeof activeRows>();
+    const deliveredByOwner = new Map<string, number>();
+    for (const row of activeRows) {
+      let bucket = byOwner.get(row.ownerId);
+      if (!bucket) {
+        bucket = [];
+        byOwner.set(row.ownerId, bucket);
+      }
+      bucket.push(row);
+      deliveredByOwner.set(
+        row.ownerId,
+        (deliveredByOwner.get(row.ownerId) ?? 0) + (row.impressionsDelivered ?? 0)
+      );
+    }
+
+    // Order each owner's links by HTTPS first, fewest delivered impressions, then newest update
+    for (const bucket of byOwner.values()) {
+      bucket.sort(
+        (a, b) =>
+          Number(b.isHttps) - Number(a.isHttps) ||
+          (a.impressionsDelivered ?? 0) - (b.impressionsDelivered ?? 0) ||
+          (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0)
+      );
+    }
+
+    // Funded owners (visitCredits > 0) always go first so real Chrome visits execute immediately
+    // instead of stalling as pending on 0-credit owners. Within each tier, lowest-delivered owners go first.
+    const interleaveOwners = (uids: string[]) => {
+      const sortedUids = [...uids].sort(
+        (a, b) =>
+          (deliveredByOwner.get(a) ?? 0) - (deliveredByOwner.get(b) ?? 0) ||
+          (ownerCredits.get(b) ?? 0) - (ownerCredits.get(a) ?? 0)
+      );
+      const out: typeof activeRows = [];
+      let round = 0;
+      let added = true;
+      while (added) {
+        added = false;
+        for (const uid of sortedUids) {
+          const bucket = byOwner.get(uid);
+          if (bucket && round < bucket.length) {
+            out.push(bucket[round]);
+            added = true;
+          }
+        }
+        round += 1;
+      }
+      return out;
+    };
+
+    const allOwners = Array.from(byOwner.keys());
+    const fundedOwners = allOwners.filter((uid) => (ownerCredits.get(uid) ?? 0) > 0);
+    const unfundedOwners = allOwners.filter((uid) => (ownerCredits.get(uid) ?? 0) <= 0);
+    const orderedRows = [
+      ...interleaveOwners(fundedOwners),
+      ...interleaveOwners(unfundedOwners),
+    ];
+
+    return orderedRows.map((r) => ({
+      ...mapLinkRow(r),
+      status: 'approved' as const,
+    }));
   } catch (error) {
     wrapDbError(error, 'Failed to load community links.');
   }

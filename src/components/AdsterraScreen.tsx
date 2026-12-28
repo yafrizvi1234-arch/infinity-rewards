@@ -297,10 +297,19 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
       hasAutoFetchedRef.current = false;
       return;
     }
-    if (!detailedStats && !loadingStats && !hasAutoFetchedRef.current) {
+    const isStale =
+      !detailedStats ||
+      !detailedStats.fetchedAtMs ||
+      Date.now() - detailedStats.fetchedAtMs > 120_000;
+    if (isStale && !loadingStats && !hasAutoFetchedRef.current) {
       hasAutoFetchedRef.current = true;
       setLoadingStats(true);
-      onFetchStats({ preset: '30d' })
+      onFetchStats({
+        preset:
+          detailedStats?.preset && detailedStats.preset !== 'custom'
+            ? detailedStats.preset
+            : '30d',
+      })
         .catch(() => {})
         .finally(() => setLoadingStats(false));
     }
