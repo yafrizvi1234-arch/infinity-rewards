@@ -1,0 +1,6 @@
+# Allow all search engines (Google, Bing, Brave Search, DuckDuckGo, Yahoo, Yandex, Baidu, Ecosia, Applebot)
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: https://infinity-rewards-fihc.onrender.com/sitemap.xml
