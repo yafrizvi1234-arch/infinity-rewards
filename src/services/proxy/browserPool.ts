@@ -1096,15 +1096,25 @@ async function runChromiumVisit(
         page.off('response', onResponse);
       }
 
-      // Real JS execution settle + natural scrolling dwell so ad pixels/redirects complete.
-      // When full `load` timed out on a trailing heavy asset, grant extra settle time on the open page.
-      await sleep((loadTimedOut ? 4500 : 2000) + Math.floor(Math.random() * 1400));
-      const scrollCount = 2 + Math.floor(Math.random() * 3);
+      // Real JS execution settle + redirect-chain wait + natural scrolling dwell
+      // so Adsterra Smartlink redirects and impression beacons finish firing.
+      const urlAfterLoad = page.url();
+      await sleep((loadTimedOut ? 4500 : 3200) + Math.floor(Math.random() * 1400));
+      try {
+        const urlAfterWait = page.url();
+        if (urlAfterWait && urlAfterWait !== urlAfterLoad) {
+          // Smartlink redirected to an advertiser landing page; let its ad pixel finish loading.
+          await sleep(2200 + Math.floor(Math.random() * 1000));
+        }
+      } catch {
+        // ignore detached page url check
+      }
+      const scrollCount = 2 + Math.floor(Math.random() * 2);
       for (let i = 0; i < scrollCount; i += 1) {
         await page
           .evaluate(() => window.scrollBy(0, 180 + Math.random() * 360))
           .catch(() => {});
-        await sleep(550 + Math.floor(Math.random() * 750));
+        await sleep(650 + Math.floor(Math.random() * 750));
       }
 
       const finalUrl = page.url();

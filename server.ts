@@ -908,8 +908,16 @@ async function triggerObscuraBrowserVisit(
 
   try {
     const result = await visitWithFreshIdentity(targetUrl, countryCode, deviceProfile);
+    let finalHost = '';
+    if (result.finalUrl) {
+      try {
+        finalHost = new URL(result.finalUrl).hostname;
+      } catch {
+        finalHost = '';
+      }
+    }
     console.log(
-      `[visit] status=${result.status} engine=${result.engineUsed} req=${countryCode} exit=${result.exitCountry || 'UNKNOWN'} ip=${result.exitIp || 'none'} http=${result.httpStatus} ms=${result.latencyMs}${result.error ? ` err=${result.error.slice(0, 120)}` : ''}`
+      `[visit] status=${result.status} engine=${result.engineUsed} req=${countryCode} exit=${result.exitCountry || 'UNKNOWN'} ip=${result.exitIp || 'none'} http=${result.httpStatus} ms=${result.latencyMs}${finalHost ? ` host=${finalHost}` : ''}${result.error ? ` err=${result.error.slice(0, 120)}` : ''}`
     );
     return {
       ok: result.status === 'success',

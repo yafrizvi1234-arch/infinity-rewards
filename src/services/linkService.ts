@@ -30,9 +30,9 @@ const RANDOM_PROXY_COUNTRIES = [
   'AT', 'IE', 'BG', 'BR', 'CL', 'DJ', 'HK', 'JP', 'SG', 'MM',
 ] as const;
 
-// Priority pool: Bulgaria (BG boosted) + Adsterra Tier-1 countries
+// Priority pool: Bulgaria (BG) + Adsterra Tier-1 countries (balanced rotation)
 const PRIORITY_BG_TIER1_COUNTRIES = [
-  'BG', 'BG', 'US', 'GB', 'AE', 'CA', 'AU', 'DE', 'NL', 'SE', 'NZ', 'BE', 'AT', 'IE',
+  'BG', 'US', 'GB', 'AE', 'CA', 'AU', 'DE', 'NL', 'SE', 'NZ', 'BE', 'AT', 'IE',
 ] as const;
 
 // Remaining exact countries from the proxy pool
