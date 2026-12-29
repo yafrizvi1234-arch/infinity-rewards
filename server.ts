@@ -979,6 +979,13 @@ async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
 }> {
   const { claimed, remainingCredits } = await repo.claimPendingImpressionsForOwner(ownerUid);
   if (claimed.length > 0) {
+    const ownerProxyUnlocked = await repo.isUserProxyUnlocked(ownerUid);
+    if (!ownerProxyUnlocked) {
+      console.log(
+        `[visit] Skipped proxy dispatch for ${claimed.length} released impression(s) — owner=${ownerUid.slice(0, 8)} has no active Proxy Unlock (BD direct mode).`
+      );
+      return { releasedCount: claimed.length, remainingCredits };
+    }
     // Strictly sequential (concurrency = 1) with a 1s post-visit cooldown via shared queue
     for (const current of claimed) {
       if (current?.targetUrl && /^https?:\/\//i.test(current.targetUrl)) {
@@ -1497,19 +1504,43 @@ export function createApp() {
       });
 
       let proxyVisit: Record<string, unknown> | null = null;
-      if (result.impressionStatus === 'delivered' && targetUrl && /^https?:\/\//i.test(targetUrl)) {
-        const queuedInfo = enqueueWorkerVisitInBackground(
-          `visit-open:${effectiveCountry}`,
-          () => triggerVisit(targetUrl, effectiveCountry, deviceProfile)
-        );
-        proxyVisit = {
-          ok: queuedInfo.queued,
-          queued: queuedInfo.queued,
-          queuePosition: queuedInfo.queuePosition,
-          cooldownMs: queuedInfo.cooldownMs,
-          mode: VISIT_ENGINE,
-          ...(queuedInfo.queued ? {} : { error: 'Visit queue is currently full.' }),
-        };
+      const safeTargetUrl =
+        result.targetUrl && /^https?:\/\//i.test(result.targetUrl)
+          ? result.targetUrl
+          : targetUrl;
+
+      if (result.impressionStatus === 'delivered' && safeTargetUrl && /^https?:\/\//i.test(safeTargetUrl)) {
+        if (result.ownerProxyUnlocked) {
+          // Link owner HAS paid Proxy Unlock -> route via foreign residential proxy
+          // even when the visitor themselves has NOT unlocked Proxy.
+          const queuedInfo = enqueueWorkerVisitInBackground(
+            `visit-open:${effectiveCountry}`,
+            () => triggerVisit(safeTargetUrl, effectiveCountry, deviceProfile)
+          );
+          proxyVisit = {
+            ok: queuedInfo.queued,
+            queued: queuedInfo.queued,
+            routedVia: 'proxy',
+            queuePosition: queuedInfo.queuePosition,
+            cooldownMs: queuedInfo.cooldownMs,
+            mode: VISIT_ENGINE,
+            ...(queuedInfo.queued ? {} : { error: 'Visit queue is currently full.' }),
+          };
+        } else {
+          // Link owner has NOT unlocked Proxy -> NEVER burn Rainproxy!
+          // Return directVisitUrl so the visitor's own browser (BD IP) loads the link.
+          console.log(
+            `[visit] direct_bd route — owner=${String(result.ownerUid || '').slice(0, 8)} has no active Proxy Unlock`
+          );
+          proxyVisit = {
+            ok: true,
+            queued: false,
+            routedVia: 'direct_bd',
+            directVisitUrl: safeTargetUrl,
+            mode: 'direct_bd',
+            reason: 'Owner has not unlocked Proxy; open directly from visitor device (BD IP).',
+          };
+        }
       } else if (result.impressionStatus === 'pending') {
         proxyVisit = {
           ok: true,
@@ -1520,7 +1551,10 @@ export function createApp() {
       }
 
       res.json({
-        ...result,
+        id: result.id,
+        impressionStatus: result.impressionStatus,
+        ownerUid: result.ownerUid,
+        ownerProxyUnlocked: result.ownerProxyUnlocked,
         proxyVisit,
       });
     } catch (error) {
@@ -1743,7 +1777,7 @@ export function createApp() {
         });
         res.json({ ok: true });
       } catch (error) {
-        handleRouteError(res, error, 'Failed to revoke Multi (5) access.');
+        handleRouteError(res, error, 'Failed to revoke subscription access.');
       }
     }
   );
@@ -2180,6 +2214,29 @@ async function ensureMultiEntitlementsSchema(): Promise<void> {
   }
 }
 
+async function ensureProxyEntitlementsSchema(): Promise<void> {
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS proxy_entitlements (
+        uid TEXT PRIMARY KEY,
+        plan_id TEXT NOT NULL DEFAULT 'proxy_unlock',
+        active BOOLEAN NOT NULL DEFAULT TRUE,
+        amount_bdt INTEGER NOT NULL DEFAULT 90,
+        source_request_id TEXT NOT NULL,
+        transaction_id TEXT NOT NULL,
+        approved_by TEXT NOT NULL,
+        approved_by_email TEXT NOT NULL,
+        activated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '30 days'),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    console.log('[schema] proxy_entitlements migration completed.');
+  } catch (err) {
+    console.error('[schema] Failed to ensure proxy_entitlements schema:', err);
+  }
+}
+
 async function ensureCreditSystemSchema(): Promise<void> {
   try {
     await db.execute(sql`
@@ -2285,6 +2342,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
 
   await ensureMultiEntitlementsSchema();
+  await ensureProxyEntitlementsSchema();
   await ensureCreditSystemSchema();
   await ensureSettingsSchema();
 

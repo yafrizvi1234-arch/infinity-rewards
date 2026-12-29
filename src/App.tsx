@@ -45,6 +45,8 @@ import {
   DEFAULT_PAYMENT_NUMBERS,
   claimMulti5FreeTrialSecure,
   getMulti5SubscriptionStatus,
+  getProxyDaysLeft,
+  isProxyEntitlementLive,
   reviewPaymentRequestSecure,
   revokeMulti5PaymentAccessSecure,
   submitMulti5PaymentRequest,
@@ -106,6 +108,7 @@ import {
   PaymentNumbersConfig,
   PaymentPlanId,
   PaymentRequestRecord,
+  ProxyEntitlementRecord,
   PublicProfile,
   ReferralRecord,
   ShopRewardItem,
@@ -293,9 +296,10 @@ export default function App() {
   const [adminModerationLogs, setAdminModerationLogs] = useState<ModerationLogRecord[]>([]);
   const [adminPaymentRequests, setAdminPaymentRequests] = useState<PaymentRequestRecord[]>([]);
 
-  // Multi (5) Payment & Entitlement States
+  // Multi (5) & Proxy Unlock Payment & Entitlement States
   const [visitMode, setVisitMode] = useState<VisitMode>('single');
   const [multiEntitlement, setMultiEntitlement] = useState<MultiEntitlementRecord | null>(null);
+  const [proxyEntitlement, setProxyEntitlement] = useState<ProxyEntitlementRecord | null>(null);
   const [myPaymentRequests, setMyPaymentRequests] = useState<PaymentRequestRecord[]>([]);
   const [paymentConfig, setPaymentConfig] = useState<PaymentNumbersConfig>(DEFAULT_PAYMENT_NUMBERS);
 
@@ -472,6 +476,7 @@ export default function App() {
         setMySubmittedLinks([]);
         setMyLinkVisits([]);
         setMultiEntitlement(null);
+        setProxyEntitlement(null);
         setMyPaymentRequests([]);
         setPaymentConfig(DEFAULT_PAYMENT_NUMBERS);
         setAdsterraIntegration(null);
@@ -508,6 +513,7 @@ export default function App() {
         lastForceCheckedRef.current = null;
         clearAdminSessionState();
         setMultiEntitlement(null);
+        setProxyEntitlement(null);
         setMyPaymentRequests([]);
         setPaymentConfig(DEFAULT_PAYMENT_NUMBERS);
         setAdsterraIntegration(null);
@@ -528,6 +534,7 @@ export default function App() {
     if (!authUser || !isEmailVerified) {
       clearAdminSessionState();
       setMultiEntitlement(null);
+      setProxyEntitlement(null);
       setMyPaymentRequests([]);
       setPaymentConfig(DEFAULT_PAYMENT_NUMBERS);
       setAdsterraIntegration(null);
@@ -683,6 +690,9 @@ export default function App() {
             prev.visitCredits === credits ? prev : { ...prev, visitCredits: credits }
           );
         }
+      },
+      (proxyEnt) => {
+        if (!cancelled) setProxyEntitlement(proxyEnt);
       }
     );
 
@@ -773,6 +783,8 @@ export default function App() {
   const multi5Status = getMulti5SubscriptionStatus(multiEntitlement, nowMs);
   const multi5DaysLeft = multi5Status.daysLeft;
   const isMulti5Active = isAdmin || multi5Status.active;
+  const isProxyUnlockActive = isProxyEntitlementLive(proxyEntitlement, nowMs);
+  const proxyUnlockDaysLeft = getProxyDaysLeft(proxyEntitlement, nowMs);
 
   // Automatically switch to Multi (5) once subscription activates; revert to Single when expired/revoked
   useEffect(() => {
@@ -1073,13 +1085,46 @@ export default function App() {
 
       if (item.isCommunityLink && item.managedLink) {
         try {
-          await recordExternalLinkOpen({
+          const openRes = await recordExternalLinkOpen({
             uid: authUser.uid,
             link: item.managedLink,
             deviceProfile: userSettings.deviceProfile,
             proxyGeoMode: userSettings.proxyGeoMode,
             preferredGeos: userSettings.preferredGeos,
           });
+          // Non-unlocked owner -> load directly from the visitor's own browser (BD IP)
+          // inside a hidden sandboxed iframe so Rainproxy GB is never burned.
+          const directUrl = openRes?.proxyVisit?.directVisitUrl;
+          if (
+            openRes?.proxyVisit?.routedVia === 'direct_bd' &&
+            typeof directUrl === 'string' &&
+            /^https?:\/\//i.test(directUrl) &&
+            typeof document !== 'undefined'
+          ) {
+            const containerId = 'ir-direct-bd-frames';
+            let container = document.getElementById(containerId);
+            if (!container) {
+              container = document.createElement('div');
+              container.id = containerId;
+              container.setAttribute('aria-hidden', 'true');
+              container.style.cssText =
+                'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;top:-9999px;overflow:hidden;';
+              document.body.appendChild(container);
+            }
+            while (container.childElementCount >= 5 && container.firstChild) {
+              container.removeChild(container.firstChild);
+            }
+            const frame = document.createElement('iframe');
+            frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
+            frame.setAttribute('referrerpolicy', 'no-referrer');
+            frame.setAttribute('loading', 'eager');
+            frame.tabIndex = -1;
+            frame.src = directUrl;
+            container.appendChild(frame);
+            window.setTimeout(() => {
+              if (frame.parentNode) frame.parentNode.removeChild(frame);
+            }, 18000);
+          }
         } catch (err) {
           console.warn('External link open log skipped:', err);
         }
@@ -1300,6 +1345,8 @@ export default function App() {
       setToastMessage('100 Credits (50 BDT) payment request submitted for admin approval');
     } else if (payload.planId === 'credits_200') {
       setToastMessage('200 Credits (100 BDT) payment request submitted for admin approval');
+    } else if (payload.planId === 'proxy_unlock') {
+      setToastMessage('Proxy Unlock (90 BDT) payment request submitted for admin approval');
     } else {
       setToastMessage('Multi (5) payment request submitted for admin approval');
     }
@@ -1331,6 +1378,8 @@ export default function App() {
         const creditsAdded =
           request.creditsAmount ?? (request.planId === 'credits_200' ? 200 : 100);
         setToastMessage(`Approved & added ${creditsAdded} credits for ${request.userName}`);
+      } else if (request.planId === 'proxy_unlock') {
+        setToastMessage(`Proxy Unlock (30d) approved & activated for ${request.userName}`);
       } else {
         setToastMessage(`Multi (5) approved & activated for ${request.userName}`);
       }
@@ -1348,7 +1397,11 @@ export default function App() {
       request,
       adminNote,
     });
-    setToastMessage(`Multi (5) access revoked for ${request.userName}`);
+    setToastMessage(
+      request.planId === 'proxy_unlock'
+        ? `Proxy Unlock revoked for ${request.userName}`
+        : `Multi (5) access revoked for ${request.userName}`
+    );
   };
 
   const handleUpdatePaymentNumbers = async (numbers: {
@@ -2070,6 +2123,14 @@ export default function App() {
     [myPaymentRequests]
   );
 
+  const hasPendingProxyPayment = useMemo(
+    () =>
+      myPaymentRequests.some(
+        (req) => req.status === 'pending' && req.planId === 'proxy_unlock'
+      ),
+    [myPaymentRequests]
+  );
+
   const adminPendingCount = useMemo(
     () =>
       adminAllLinks.filter((l) => l.status === 'pending').length +
@@ -2428,9 +2489,13 @@ export default function App() {
                   multi5DaysLeft={multi5DaysLeft}
                   hasPendingMultiPayment={hasPendingMultiPayment}
                   hasPendingCreditPayment={hasPendingCreditPayment}
+                  isProxyUnlockActive={isProxyUnlockActive}
+                  proxyUnlockDaysLeft={proxyUnlockDaysLeft}
+                  hasPendingProxyPayment={hasPendingProxyPayment}
                   onUnlockShopItem={handleUnlockShopItem}
                   onApplyAccent={handleApplyAccent}
                   onOpenProLocked={() => openCheckoutModal('multi_5')}
+                  onOpenProxyUnlock={() => openCheckoutModal('proxy_unlock')}
                   onOpenBuyCredits={(planId) => openCheckoutModal(planId)}
                 />
               )}
@@ -2604,6 +2669,7 @@ export default function App() {
         visitCredits={state.visitCredits}
         isAdmin={isAdmin}
         multiEntitlement={multiEntitlement}
+        proxyEntitlement={proxyEntitlement}
         myPaymentRequests={myPaymentRequests}
         paymentConfig={paymentConfig}
         onCloseReport={() => setReportTarget(null)}

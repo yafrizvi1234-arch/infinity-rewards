@@ -1020,12 +1020,15 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
 
                 const isCreditReq =
                   req.planId === 'credits_100' || req.planId === 'credits_200';
+                const isProxyReq = req.planId === 'proxy_unlock';
                 const planLabel =
                   req.planId === 'credits_100'
                     ? '100 Credits'
                     : req.planId === 'credits_200'
                       ? '200 Credits'
-                      : 'Multi 5';
+                      : isProxyReq
+                        ? 'Proxy Unlock'
+                        : 'Multi 5';
 
                 return (
                   <div
@@ -1147,7 +1150,9 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                                   ? 'Approving...'
                                   : isCreditReq
                                     ? `Approve & Add ${planLabel}`
-                                    : 'Approve & Activate Multi (5)'}
+                                    : isProxyReq
+                                      ? 'Approve & Unlock Proxy (30d)'
+                                      : 'Approve & Activate Multi (5)'}
                               </span>
                             </button>
                             <button
@@ -1207,7 +1212,9 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                                   className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
                                 >
                                   <XCircle className="h-3.5 w-3.5" />
-                                  <span>Revoke Multi (5)</span>
+                                  <span>
+                                    {isProxyReq ? 'Revoke Proxy Unlock' : 'Revoke Multi (5)'}
+                                  </span>
                                 </button>
                               )}
                             </div>

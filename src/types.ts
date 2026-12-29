@@ -17,7 +17,7 @@ export type LinkStatus = 'pending' | 'approved' | 'rejected';
 
 export type PaymentMethod = 'bkash' | 'nagad';
 export type PaymentStatus = 'pending' | 'approved' | 'rejected';
-export type PaymentPlanId = 'multi_5' | 'credits_100' | 'credits_200';
+export type PaymentPlanId = 'multi_5' | 'proxy_unlock' | 'credits_100' | 'credits_200';
 
 export interface PaymentRequestRecord {
   id: string;
@@ -149,6 +149,43 @@ export function isMulti5RenewalSoon(
   const daysLeft = getMulti5DaysLeft(entitlement, nowMs);
   if (daysLeft === null) return false;
   return daysLeft <= MULTI5_RENEW_WARN_DAYS;
+}
+
+export interface ProxyEntitlementRecord {
+  uid: string;
+  planId: 'proxy_unlock';
+  active: boolean;
+  amountBdt: number;
+  sourceRequestId: string;
+  transactionId: string;
+  approvedBy: string;
+  approvedByEmail: string;
+  activatedAtMs: number;
+  expiresAtMs: number;
+  updatedAtMs: number;
+}
+
+export const PROXY_UNLOCK_DAYS = 30;
+export const PROXY_UNLOCK_MS = PROXY_UNLOCK_DAYS * 24 * 60 * 60 * 1000;
+export const PROXY_UNLOCK_PRICE_BDT = 90;
+
+export function isProxyEntitlementLive(
+  entitlement: ProxyEntitlementRecord | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!entitlement) return false;
+  if (!entitlement.active) return false;
+  if (typeof entitlement.expiresAtMs !== 'number') return false;
+  return entitlement.expiresAtMs > nowMs;
+}
+
+export function getProxyDaysLeft(
+  entitlement: ProxyEntitlementRecord | null | undefined,
+  nowMs: number = Date.now()
+): number | null {
+  if (!isProxyEntitlementLive(entitlement, nowMs)) return null;
+  const remainingMs = entitlement!.expiresAtMs - nowMs;
+  return Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
 }
 
 export interface PaymentNumbersConfig {
@@ -301,6 +338,7 @@ export interface ManagedLink {
   targetGeos?: string[];
   impressionsDelivered?: number;
   pendingImpressions?: number;
+  ownerProxyUnlocked?: boolean;
   reportCount: number;
   moderationNote?: string;
   moderatedBy?: string;

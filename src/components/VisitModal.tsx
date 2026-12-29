@@ -19,9 +19,13 @@ import {
   MULTI5_SUBSCRIPTION_DAYS,
   MULTI5_TRIAL_DAYS,
   PAYMENT_CHANNELS,
+  PROXY_UNLOCK_DAYS,
+  PROXY_UNLOCK_PRICE_BDT,
   getMulti5DaysLeft,
   getPaymentPlanMeta,
+  getProxyDaysLeft,
   isMulti5EntitlementLive,
+  isProxyEntitlementLive,
   normalizeAndValidateTransactionId,
 } from '../services/paymentService';
 import { isSupportedImageFile } from '../services/storageService';
@@ -32,6 +36,7 @@ import {
   PaymentNumbersConfig,
   PaymentPlanId,
   PaymentRequestRecord,
+  ProxyEntitlementRecord,
 } from '../types';
 
 interface VisitModalProps {
@@ -41,6 +46,7 @@ interface VisitModalProps {
   visitCredits?: number;
   isAdmin?: boolean;
   multiEntitlement: MultiEntitlementRecord | null;
+  proxyEntitlement?: ProxyEntitlementRecord | null;
   myPaymentRequests: PaymentRequestRecord[];
   paymentConfig: PaymentNumbersConfig;
   onCloseReport: () => void;
@@ -78,6 +84,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
   visitCredits = 0,
   isAdmin = false,
   multiEntitlement,
+  proxyEntitlement = null,
   myPaymentRequests,
   paymentConfig,
   onCloseReport,
@@ -134,11 +141,14 @@ export const VisitModal: React.FC<VisitModalProps> = ({
   }, [screenshotPreviewUrl]);
 
   const isCreditCheckout = selectedPlanId === 'credits_100' || selectedPlanId === 'credits_200';
+  const isProxyCheckout = selectedPlanId === 'proxy_unlock';
   const planMeta = getPaymentPlanMeta(selectedPlanId);
   const relevantPaymentRequests = myPaymentRequests.filter((r) =>
     isCreditCheckout
       ? r.planId === 'credits_100' || r.planId === 'credits_200'
-      : r.planId === 'multi_5'
+      : isProxyCheckout
+        ? r.planId === 'proxy_unlock'
+        : r.planId === 'multi_5'
   );
   const latestPaymentRequest = relevantPaymentRequests[0] ?? null;
   const pendingRequest = relevantPaymentRequests.find((r) => r.status === 'pending') ?? null;
@@ -146,15 +156,26 @@ export const VisitModal: React.FC<VisitModalProps> = ({
   const isMultiActive = isAdmin || isLivePaidOrTrial;
   const isTrialActive = Boolean(!isAdmin && isLivePaidOrTrial && multiEntitlement?.isTrial);
   const trialUsed = Boolean(multiEntitlement?.trialUsed || multiEntitlement?.isTrial || multiEntitlement);
-  const isTrialEligible = !isCreditCheckout && !isAdmin && !isLivePaidOrTrial && !pendingRequest && !trialUsed;
+  const isTrialEligible =
+    !isCreditCheckout && !isProxyCheckout && !isAdmin && !isLivePaidOrTrial && !pendingRequest && !trialUsed;
   const isExpired = Boolean(
     !isAdmin &&
+      !isProxyCheckout &&
       multiEntitlement &&
       typeof multiEntitlement.expiresAtMs === 'number' &&
       multiEntitlement.expiresAtMs <= Date.now()
   );
+  const isProxyLive = isProxyEntitlementLive(proxyEntitlement);
+  const proxyDaysLeft = getProxyDaysLeft(proxyEntitlement);
+  const isProxyExpired = Boolean(
+    proxyEntitlement &&
+      typeof proxyEntitlement.expiresAtMs === 'number' &&
+      proxyEntitlement.expiresAtMs <= Date.now()
+  );
   const daysLeft = getMulti5DaysLeft(multiEntitlement);
-  const showActiveMultiState = !isCreditCheckout && isMultiActive && !showRenewForm;
+  const showActiveMultiState = !isCreditCheckout && !isProxyCheckout && isMultiActive && !showRenewForm;
+  const showActiveProxyState = isProxyCheckout && isProxyLive && !showRenewForm;
+  const showActiveSubscriptionState = showActiveMultiState || showActiveProxyState;
   const selectedChannel = PAYMENT_CHANNELS[paymentMethod];
   const activePaymentNumber =
     paymentMethod === 'nagad' ? paymentConfig.nagadNumber : paymentConfig.bkashNumber;
@@ -290,40 +311,54 @@ export const VisitModal: React.FC<VisitModalProps> = ({
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="font-display neon-text-spectrum text-lg font-extrabold">
-                    {isCreditCheckout ? 'Buy Visit Credits' : 'Multi Visit (5)'}
+                    {isCreditCheckout
+                      ? 'Buy Visit Credits'
+                      : isProxyCheckout
+                        ? 'Proxy Unlock'
+                        : 'Multi Visit (5)'}
                   </h3>
                   <span
                     className={`rounded border px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${
-                      showActiveMultiState
+                      showActiveSubscriptionState
                         ? 'border-[#00FF87]/50 bg-[#00FF87]/15 text-[#00FF87]'
                         : 'border-[#FF2E93]/50 bg-[#FF2E93]/15 text-[#FF9AD0]'
                     }`}
                   >
-                    {showActiveMultiState
-                      ? isTrialActive
-                        ? `TRIAL · ${daysLeft ?? 0}d`
-                        : 'ACTIVE'
-                      : isCreditCheckout
-                        ? `${visitCredits} CR`
-                        : isTrialEligible
-                          ? `${MULTI5_TRIAL_DAYS}D FREE`
-                          : `${MULTI5_PRICE_BDT} BDT`}
+                    {showActiveProxyState
+                      ? `ACTIVE · ${proxyDaysLeft ?? 0}d`
+                      : showActiveMultiState
+                        ? isTrialActive
+                          ? `TRIAL · ${daysLeft ?? 0}d`
+                          : 'ACTIVE'
+                        : isCreditCheckout
+                          ? `${visitCredits} CR`
+                          : isProxyCheckout
+                            ? `${PROXY_UNLOCK_PRICE_BDT} BDT`
+                            : isTrialEligible
+                              ? `${MULTI5_TRIAL_DAYS}D FREE`
+                              : `${MULTI5_PRICE_BDT} BDT`}
                   </span>
                 </div>
                 <p className="text-xs text-slate-300">
-                  {showActiveMultiState
-                    ? isTrialActive
-                      ? `Free trial · ${daysLeft ?? 0}d left · then ৳${MULTI5_PRICE_BDT}/${MULTI5_SUBSCRIPTION_DAYS}d`
-                      : daysLeft !== null
-                        ? `Active · ${daysLeft}d left`
-                        : 'Active'
-                    : pendingRequest
-                      ? 'Pending approval'
-                      : isCreditCheckout
-                        ? `${visitCredits} CR balance`
-                        : isTrialEligible
-                          ? `${MULTI5_TRIAL_DAYS}-Day Free Trial · then ৳${MULTI5_PRICE_BDT}/${MULTI5_SUBSCRIPTION_DAYS}d`
-                          : `৳${MULTI5_PRICE_BDT} · ${MULTI5_SUBSCRIPTION_DAYS} Days`}
+                  {showActiveProxyState
+                    ? proxyDaysLeft !== null
+                      ? `Foreign IP visits active · ${proxyDaysLeft}d left`
+                      : 'Foreign IP visits active'
+                    : showActiveMultiState
+                      ? isTrialActive
+                        ? `Free trial · ${daysLeft ?? 0}d left · then ৳${MULTI5_PRICE_BDT}/${MULTI5_SUBSCRIPTION_DAYS}d`
+                        : daysLeft !== null
+                          ? `Active · ${daysLeft}d left`
+                          : 'Active'
+                      : pendingRequest
+                        ? 'Pending approval'
+                        : isCreditCheckout
+                          ? `${visitCredits} CR balance`
+                          : isProxyCheckout
+                            ? `৳${PROXY_UNLOCK_PRICE_BDT} · ${PROXY_UNLOCK_DAYS} Days`
+                            : isTrialEligible
+                              ? `${MULTI5_TRIAL_DAYS}-Day Free Trial · then ৳${MULTI5_PRICE_BDT}/${MULTI5_SUBSCRIPTION_DAYS}d`
+                              : `৳${MULTI5_PRICE_BDT} · ${MULTI5_SUBSCRIPTION_DAYS} Days`}
                 </p>
               </div>
             </div>
@@ -410,8 +445,56 @@ export const VisitModal: React.FC<VisitModalProps> = ({
             </div>
           )}
 
+          {/* STATE 1B: Proxy Unlock Already Approved & Active */}
+          {showActiveProxyState && proxyEntitlement && (
+            <div className="mt-5 space-y-4">
+              <div className="neon-card-green rounded-2xl p-4">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#00FF87]">
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>Proxy Unlock Active on Your Account</span>
+                </div>
+                <p className="mt-1 text-xs text-slate-300">
+                  আপনার অ্যাড/লিংকে সবসময় বিদেশি (Non-BD) IP থেকে ভিজিট যাবে—ফ্রি ইউজাররা দেখলেও।
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3 text-xs">
+                  <div>
+                    <p className="text-slate-400">Verified TxID</p>
+                    <p className="font-mono-num mt-0.5 font-semibold text-white">
+                      {proxyEntitlement.transactionId}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-slate-400">Expires On</p>
+                    <p className="mt-0.5 font-medium text-slate-200">
+                      {formatPaymentTime(proxyEntitlement.expiresAtMs)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={onCloseProModal}
+                  className="neon-btn-primary flex min-h-[48px] w-full items-center justify-center rounded-xl px-4 py-2.5 text-sm font-bold"
+                >
+                  Done
+                </button>
+                {!pendingRequest && (
+                  <button
+                    type="button"
+                    onClick={() => setShowRenewForm(true)}
+                    className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
+                  >
+                    {`Renew Proxy · ৳${PROXY_UNLOCK_PRICE_BDT} (+${PROXY_UNLOCK_DAYS} Days)`}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* STATE 2: Pending Payment Verification */}
-          {!showActiveMultiState && pendingRequest && (
+          {!showActiveSubscriptionState && pendingRequest && (
             <div className="mt-5 space-y-4">
               <div className="rounded-2xl border border-amber-400/35 bg-amber-950/25 p-4">
                 <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
@@ -421,7 +504,9 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
                   {pendingRequest.planId === 'credits_100' || pendingRequest.planId === 'credits_200'
                     ? `আপনার ${pendingRequest.amountBdt} টাকা (${getPaymentPlanMeta(pendingRequest.planId).title}) পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার আইডিতে ${getPaymentPlanMeta(pendingRequest.planId).creditsAmount} ক্রেডিট যুক্ত হবে।`
-                    : 'আপনার ৫০ টাকা পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার অ্যাকাউন্টে Multi (5) স্বয়ংক্রিয়ভাবে Active হবে।'}
+                    : pendingRequest.planId === 'proxy_unlock'
+                      ? `আপনার ${pendingRequest.amountBdt} টাকা (Proxy Unlock) পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার লিংকে বিদেশি IP ভিজিট চালু হবে।`
+                      : 'আপনার ৫০ টাকা পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার অ্যাকাউন্টে Multi (5) স্বয়ংক্রিয়ভাবে Active হবে।'}
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3 text-xs">
                   <div>
@@ -472,7 +557,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
           )}
 
           {/* STATE 3: Payment Instructions + Transaction ID & Screenshot Form */}
-          {!showActiveMultiState && !pendingRequest && (
+          {!showActiveSubscriptionState && !pendingRequest && (
             <form onSubmit={handleSubmitMultiPaymentForm} className="mt-4 space-y-4">
               {isTrialEligible && onClaimFreeTrial && (
                 <div className="neon-card-green space-y-3 rounded-2xl p-4">
@@ -500,9 +585,15 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 </div>
               )}
 
-              {!isCreditCheckout && isExpired && !isTrialEligible && (
+              {!isCreditCheckout && !isProxyCheckout && isExpired && !isTrialEligible && (
                 <div className="rounded-2xl border border-amber-400/35 bg-amber-950/25 p-3.5 text-xs text-amber-100">
                   আপনার আগের Multi (5) মেয়াদ / ৫ দিনের ফ্রি ট্রায়াল শেষ হয়ে গেছে। আবার চালু করতে ৳{MULTI5_PRICE_BDT} ({MULTI5_SUBSCRIPTION_DAYS} দিন) পেমেন্ট করুন—ফ্রি ট্রায়াল আর দেওয়া হবে না।
+                </div>
+              )}
+
+              {isProxyCheckout && isProxyExpired && (
+                <div className="rounded-2xl border border-amber-400/35 bg-amber-950/25 p-3.5 text-xs text-amber-100">
+                  আপনার আগের Proxy Unlock মেয়াদ শেষ হয়ে গেছে। আবার বিদেশি IP ভিজিট চালু করতে ৳{PROXY_UNLOCK_PRICE_BDT} ({PROXY_UNLOCK_DAYS} দিন) পেমেন্ট করুন।
                 </div>
               )}
 
@@ -558,7 +649,9 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                   <p className="text-[11px] text-slate-300">
                     {isCreditCheckout
                       ? `${planMeta.creditsAmount} visits`
-                      : '5 links at once'}
+                      : isProxyCheckout
+                        ? 'Foreign IP visits on your links (even from free visitors)'
+                        : '5 links at once'}
                   </p>
                 </div>
                 <div className="text-right">
@@ -566,7 +659,12 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                     {planMeta.banglaPrice}
                   </p>
                   <p className="text-[10px] font-semibold text-[#00F5FF]">
-                    {planMeta.priceBdt} BDT · {isCreditCheckout ? `${planMeta.creditsAmount} Credits` : `${MULTI5_SUBSCRIPTION_DAYS} Days`}
+                    {planMeta.priceBdt} BDT ·{' '}
+                    {isCreditCheckout
+                      ? `${planMeta.creditsAmount} Credits`
+                      : isProxyCheckout
+                        ? `${PROXY_UNLOCK_DAYS} Days`
+                        : `${MULTI5_SUBSCRIPTION_DAYS} Days`}
                   </p>
                 </div>
               </div>

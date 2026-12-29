@@ -15,6 +15,7 @@ import {
   multiEntitlements,
   paymentConfig,
   paymentRequests,
+  proxyEntitlements,
   referrals,
   systemSettings,
   users,
@@ -42,6 +43,10 @@ export const DEFAULT_COOLDOWN_SEC = 18 * 3600;
 export const MULTI5_PLAN_ID = 'multi_5';
 export const MULTI5_PRICE_BDT = 50;
 export const MULTI5_CONCURRENT_LINKS = 5;
+export const PROXY_UNLOCK_PLAN_ID = 'proxy_unlock';
+export const PROXY_UNLOCK_PRICE_BDT = 90;
+export const PROXY_UNLOCK_SUBSCRIPTION_DAYS = 30;
+export const PROXY_UNLOCK_SUBSCRIPTION_MS = PROXY_UNLOCK_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
 export const CREDITS_100_PLAN_ID = 'credits_100';
 export const CREDITS_100_PRICE_BDT = 50;
 export const CREDITS_100_AMOUNT = 100;
@@ -50,7 +55,11 @@ export const CREDITS_200_PRICE_BDT = 100;
 export const CREDITS_200_AMOUNT = 200;
 export const REFERRAL_BONUS_CREDITS = 50;
 
-export type SupportedPaymentPlanId = 'multi_5' | 'credits_100' | 'credits_200';
+export type SupportedPaymentPlanId =
+  | 'multi_5'
+  | 'proxy_unlock'
+  | 'credits_100'
+  | 'credits_200';
 
 export function resolvePaymentPlan(rawPlanId?: unknown): {
   planId: SupportedPaymentPlanId;
@@ -58,6 +67,14 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
   creditsAmount: number;
   label: string;
 } {
+  if (rawPlanId === PROXY_UNLOCK_PLAN_ID) {
+    return {
+      planId: 'proxy_unlock',
+      amountBdt: PROXY_UNLOCK_PRICE_BDT,
+      creditsAmount: 0,
+      label: 'Proxy Unlock (30d)',
+    };
+  }
   if (rawPlanId === CREDITS_100_PLAN_ID) {
     return {
       planId: 'credits_100',
@@ -1327,15 +1344,33 @@ export async function getApprovedLinks() {
     const ownerIds = Array.from(new Set(rows.map((r) => r.ownerId)));
     const pausedOwners = new Set<string>();
     const ownerCredits = new Map<string, number>();
+    const proxyUnlockedOwners = new Set<string>();
     if (ownerIds.length > 0) {
-      const ownerRows = await db
-        .select({
-          uid: users.uid,
-          visitCredits: users.visitCredits,
-          settings: users.settings,
-        })
-        .from(users)
-        .where(inArray(users.uid, ownerIds));
+      const [ownerRows, proxyRows] = await Promise.all([
+        db
+          .select({
+            uid: users.uid,
+            visitCredits: users.visitCredits,
+            settings: users.settings,
+          })
+          .from(users)
+          .where(inArray(users.uid, ownerIds)),
+        db
+          .select({
+            uid: proxyEntitlements.uid,
+            active: proxyEntitlements.active,
+            expiresAt: proxyEntitlements.expiresAt,
+          })
+          .from(proxyEntitlements)
+          .where(inArray(proxyEntitlements.uid, ownerIds)),
+      ]);
+
+      const nowMs = Date.now();
+      for (const pe of proxyRows) {
+        if (pe.active && pe.expiresAt && pe.expiresAt.getTime() > nowMs) {
+          proxyUnlockedOwners.add(pe.uid);
+        }
+      }
 
       for (const owner of ownerRows) {
         const credits = Math.max(0, owner.visitCredits ?? 0);
@@ -1411,6 +1446,7 @@ export async function getApprovedLinks() {
     return orderedRows.map((r) => ({
       ...mapLinkRow(r),
       status: 'approved' as const,
+      ownerProxyUnlocked: proxyUnlockedOwners.has(r.ownerId),
     }));
   } catch (error) {
     wrapDbError(error, 'Failed to load community links.');
@@ -1782,10 +1818,29 @@ export async function recordExternalLinkOpen(params: {
           id,
           impressionStatus: 'skipped' as const,
           ownerUid: null as string | null,
+          ownerProxyUnlocked: false,
+          targetUrl: safeUrl,
         };
       }
 
       const targetLink = linkRows[0];
+      const proxyEntRows = await tx
+        .select({
+          active: proxyEntitlements.active,
+          expiresAt: proxyEntitlements.expiresAt,
+        })
+        .from(proxyEntitlements)
+        .where(eq(proxyEntitlements.uid, targetLink.ownerId))
+        .limit(1);
+      const ownerProxyRow = proxyEntRows[0];
+      const ownerProxyUnlocked = Boolean(
+        ownerProxyRow &&
+          ownerProxyRow.active &&
+          ownerProxyRow.expiresAt &&
+          ownerProxyRow.expiresAt.getTime() > now.getTime()
+      );
+      const resolvedTargetUrl = targetLink.url || safeUrl;
+
       const deducted = await tx
         .update(users)
         .set({
@@ -1801,7 +1856,7 @@ export async function recordExternalLinkOpen(params: {
           linkId: targetLink.id,
           ownerUid: targetLink.ownerId,
           visitorUid: params.uid,
-          targetUrl: targetLink.url || safeUrl,
+          targetUrl: resolvedTargetUrl,
           country: safeCountry,
           status: 'delivered',
           createdAt: now,
@@ -1820,6 +1875,8 @@ export async function recordExternalLinkOpen(params: {
           id,
           impressionStatus: 'delivered' as const,
           ownerUid: targetLink.ownerId,
+          ownerProxyUnlocked,
+          targetUrl: resolvedTargetUrl,
         };
       }
 
@@ -1828,7 +1885,7 @@ export async function recordExternalLinkOpen(params: {
         linkId: targetLink.id,
         ownerUid: targetLink.ownerId,
         visitorUid: params.uid,
-        targetUrl: targetLink.url || safeUrl,
+        targetUrl: resolvedTargetUrl,
         country: safeCountry,
         status: 'pending',
         createdAt: now,
@@ -1847,10 +1904,32 @@ export async function recordExternalLinkOpen(params: {
         id,
         impressionStatus: 'pending' as const,
         ownerUid: targetLink.ownerId,
+        ownerProxyUnlocked,
+        targetUrl: resolvedTargetUrl,
       };
     });
   } catch (error) {
     wrapDbError(error, 'Failed to record link visit.');
+  }
+}
+
+export async function isUserProxyUnlocked(uid: string): Promise<boolean> {
+  if (!uid) return false;
+  try {
+    const rows = await db
+      .select({
+        active: proxyEntitlements.active,
+        expiresAt: proxyEntitlements.expiresAt,
+      })
+      .from(proxyEntitlements)
+      .where(eq(proxyEntitlements.uid, uid))
+      .limit(1);
+    const row = rows[0];
+    return Boolean(
+      row && row.active && row.expiresAt && row.expiresAt.getTime() > Date.now()
+    );
+  } catch (error) {
+    wrapDbError(error, 'Failed to verify Proxy Unlock status.');
   }
 }
 
@@ -2307,7 +2386,7 @@ export async function isTransactionIdUsed(txKey: string) {
 
 export async function getMyPaymentsAndEntitlement(uid: string) {
   try {
-    const [reqRows, entRows, userRows] = await Promise.all([
+    const [reqRows, entRows, proxyRows, userRows] = await Promise.all([
       db
         .select()
         .from(paymentRequests)
@@ -2320,6 +2399,11 @@ export async function getMyPaymentsAndEntitlement(uid: string) {
         .where(eq(multiEntitlements.uid, uid))
         .limit(1),
       db
+        .select()
+        .from(proxyEntitlements)
+        .where(eq(proxyEntitlements.uid, uid))
+        .limit(1),
+      db
         .select({ visitCredits: users.visitCredits })
         .from(users)
         .where(eq(users.uid, uid))
@@ -2327,6 +2411,7 @@ export async function getMyPaymentsAndEntitlement(uid: string) {
     ]);
 
     const ent = entRows[0];
+    const proxyEnt = proxyRows[0];
     return {
       requests: reqRows.map(mapPaymentRow),
       visitCredits: userRows[0]?.visitCredits ?? 0,
@@ -2349,6 +2434,23 @@ export async function getMyPaymentsAndEntitlement(uid: string) {
             isTrial: Boolean(ent.isTrial),
             trialUsed: Boolean(ent.trialUsed),
             updatedAtMs: ent.updatedAt.getTime(),
+          }
+        : null,
+      proxyEntitlement: proxyEnt
+        ? {
+            uid: proxyEnt.uid,
+            planId: PROXY_UNLOCK_PLAN_ID as 'proxy_unlock',
+            active: proxyEnt.active,
+            amountBdt: proxyEnt.amountBdt,
+            sourceRequestId: proxyEnt.sourceRequestId,
+            transactionId: proxyEnt.transactionId,
+            approvedBy: proxyEnt.approvedBy,
+            approvedByEmail: proxyEnt.approvedByEmail,
+            activatedAtMs: proxyEnt.activatedAt.getTime(),
+            expiresAtMs: proxyEnt.expiresAt
+              ? proxyEnt.expiresAt.getTime()
+              : proxyEnt.activatedAt.getTime() + PROXY_UNLOCK_SUBSCRIPTION_MS,
+            updatedAtMs: proxyEnt.updatedAt.getTime(),
           }
         : null,
     };
@@ -2548,7 +2650,9 @@ export async function reviewPaymentRequest(params: {
             (params.decision === 'approved'
               ? plan.creditsAmount > 0
                 ? `Payment verified — ${plan.creditsAmount} Visit Credits added to your ID.`
-                : 'Payment verified — Multi (5) subscription activated/extended.'
+                : plan.planId === PROXY_UNLOCK_PLAN_ID
+                  ? 'Payment verified — Proxy Unlock (30 days) activated/extended.'
+                  : 'Payment verified — Multi (5) subscription activated/extended.'
               : 'Payment proof could not be verified.'),
           reviewedBy: params.adminUid,
           reviewedByEmail: params.adminEmail.slice(0, 120),
@@ -2583,6 +2687,75 @@ export async function reviewPaymentRequest(params: {
             uid: paymentReq.uid,
             planId: plan.planId,
             creditsAdded: plan.creditsAmount,
+          };
+        }
+
+        if (plan.planId === PROXY_UNLOCK_PLAN_ID) {
+          const existingProxyRows = await tx
+            .select()
+            .from(proxyEntitlements)
+            .where(eq(proxyEntitlements.uid, paymentReq.uid))
+            .limit(1);
+
+          const existingProxy = existingProxyRows[0];
+          const nowMs = now.getTime();
+          const existingProxyExpiresMs = existingProxy
+            ? existingProxy.expiresAt
+              ? existingProxy.expiresAt.getTime()
+              : existingProxy.activatedAt.getTime() + PROXY_UNLOCK_SUBSCRIPTION_MS
+            : 0;
+          const nextProxyExpiresMs =
+            existingProxy && existingProxy.active && existingProxyExpiresMs > nowMs
+              ? existingProxyExpiresMs + PROXY_UNLOCK_SUBSCRIPTION_MS
+              : nowMs + PROXY_UNLOCK_SUBSCRIPTION_MS;
+          const nextProxyExpiresAt = new Date(nextProxyExpiresMs);
+
+          if (existingProxy) {
+            await tx
+              .update(proxyEntitlements)
+              .set({
+                active: true,
+                amountBdt: PROXY_UNLOCK_PRICE_BDT,
+                sourceRequestId: paymentReq.id,
+                transactionId: paymentReq.transactionId,
+                approvedBy: params.adminUid,
+                approvedByEmail: params.adminEmail.slice(0, 120),
+                expiresAt: nextProxyExpiresAt,
+                updatedAt: now,
+              })
+              .where(eq(proxyEntitlements.uid, paymentReq.uid));
+          } else {
+            await tx.insert(proxyEntitlements).values({
+              uid: paymentReq.uid,
+              planId: PROXY_UNLOCK_PLAN_ID,
+              active: true,
+              amountBdt: PROXY_UNLOCK_PRICE_BDT,
+              sourceRequestId: paymentReq.id,
+              transactionId: paymentReq.transactionId,
+              approvedBy: params.adminUid,
+              approvedByEmail: params.adminEmail.slice(0, 120),
+              activatedAt: now,
+              expiresAt: nextProxyExpiresAt,
+              updatedAt: now,
+            });
+          }
+
+          await tx.insert(activities).values({
+            id: crypto.randomUUID(),
+            uid: paymentReq.uid,
+            type: 'points',
+            title: 'Proxy Unlock Activated (30 Days)',
+            description: `Approved ${plan.amountBdt} BDT ${paymentReq.paymentMethod.toUpperCase()} payment (${paymentReq.transactionId}) — Foreign IP visits enabled.`.slice(0, 180),
+            category: 'Proxy Unlock',
+            pointsDelta: 0,
+            targetId: paymentReq.id,
+            createdAt: now,
+          });
+
+          return {
+            uid: paymentReq.uid,
+            planId: plan.planId,
+            creditsAdded: 0,
           };
         }
 
@@ -2683,18 +2856,24 @@ export async function revokePaymentAccess(params: {
         throw new DomainError('Payment request not found.', 404);
       }
       const paymentReq = rows[0];
-      if (paymentReq.planId !== MULTI5_PLAN_ID) {
-        throw new DomainError('Only approved Multi (5) requests can be revoked.');
+      const isMulti5 = paymentReq.planId === MULTI5_PLAN_ID;
+      const isProxyUnlock = paymentReq.planId === PROXY_UNLOCK_PLAN_ID;
+      if (!isMulti5 && !isProxyUnlock) {
+        throw new DomainError('Only approved Multi (5) or Proxy Unlock requests can be revoked.');
       }
       if (paymentReq.status !== 'approved') {
-        throw new DomainError('Only approved Multi (5) requests can be revoked.');
+        throw new DomainError('Only approved Multi (5) or Proxy Unlock requests can be revoked.');
       }
 
       await tx
         .update(paymentRequests)
         .set({
           status: 'rejected',
-          adminNote: cleanNote || 'Multi (5) access revoked by administrator.',
+          adminNote:
+            cleanNote ||
+            (isProxyUnlock
+              ? 'Proxy Unlock access revoked by administrator.'
+              : 'Multi (5) access revoked by administrator.'),
           reviewedBy: params.adminUid,
           reviewedByEmail: params.adminEmail.slice(0, 120),
           reviewedAt: now,
@@ -2702,20 +2881,31 @@ export async function revokePaymentAccess(params: {
         })
         .where(eq(paymentRequests.id, paymentReq.id));
 
-      // Deactivate instead of deleting so trialUsed remains permanently true
-      await tx
-        .update(multiEntitlements)
-        .set({
-          active: false,
-          isTrial: false,
-          trialUsed: true,
-          expiresAt: now,
-          updatedAt: now,
-        })
-        .where(eq(multiEntitlements.uid, paymentReq.uid));
+      if (isProxyUnlock) {
+        await tx
+          .update(proxyEntitlements)
+          .set({
+            active: false,
+            expiresAt: now,
+            updatedAt: now,
+          })
+          .where(eq(proxyEntitlements.uid, paymentReq.uid));
+      } else {
+        // Deactivate instead of deleting so trialUsed remains permanently true
+        await tx
+          .update(multiEntitlements)
+          .set({
+            active: false,
+            isTrial: false,
+            trialUsed: true,
+            expiresAt: now,
+            updatedAt: now,
+          })
+          .where(eq(multiEntitlements.uid, paymentReq.uid));
+      }
     });
   } catch (error) {
-    wrapDbError(error, 'Failed to revoke Multi (5) access.');
+    wrapDbError(error, 'Failed to revoke subscription access.');
   }
 }
 

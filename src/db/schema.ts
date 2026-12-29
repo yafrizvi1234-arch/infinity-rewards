@@ -213,6 +213,22 @@ export const multiEntitlements = pgTable('multi_entitlements', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const proxyEntitlements = pgTable('proxy_entitlements', {
+  uid: text('uid').primaryKey(),
+  planId: text('plan_id').notNull().default('proxy_unlock'),
+  active: boolean('active').notNull().default(true),
+  amountBdt: integer('amount_bdt').notNull().default(90),
+  sourceRequestId: text('source_request_id').notNull(),
+  transactionId: text('transaction_id').notNull(),
+  approvedBy: text('approved_by').notNull(),
+  approvedByEmail: text('approved_by_email').notNull(),
+  activatedAt: timestamp('activated_at', { withTimezone: true }).defaultNow().notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true })
+    .default(sql`NOW() + INTERVAL '30 days'`)
+    .notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const adsterraIntegrations = pgTable('adsterra_integrations', {
   uid: text('uid').primaryKey(),
   ownerUserId: text('owner_user_id').notNull(),

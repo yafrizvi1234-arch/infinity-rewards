@@ -8,6 +8,12 @@ import {
   PaymentNumbersConfig,
   PaymentPlanId,
   PaymentRequestRecord,
+  ProxyEntitlementRecord,
+  PROXY_UNLOCK_DAYS,
+  PROXY_UNLOCK_MS,
+  PROXY_UNLOCK_PRICE_BDT,
+  isProxyEntitlementLive,
+  getProxyDaysLeft,
   // NEW: Multi 5 monthly subscription & trial helpers
   MULTI5_TRIAL_DAYS,
   MULTI5_TRIAL_MS,
@@ -27,7 +33,7 @@ import {
 import { assertVerifiedAdminSession } from './linkService';
 import { uploadPaymentScreenshot } from './storageService';
 
-// Re-export Multi 5 helpers so components can import from a single place
+// Re-export Multi 5 & Proxy Unlock helpers so components can import from a single place
 export {
   MULTI5_TRIAL_DAYS,
   MULTI5_TRIAL_MS,
@@ -38,11 +44,17 @@ export {
   getMulti5DaysLeft,
   computeNextMulti5ExpiryMs,
   isMulti5RenewalSoon,
+  PROXY_UNLOCK_DAYS,
+  PROXY_UNLOCK_MS,
+  PROXY_UNLOCK_PRICE_BDT,
+  isProxyEntitlementLive,
+  getProxyDaysLeft,
 };
 
 export const MULTI5_PLAN_ID = 'multi_5' as const;
 export const MULTI5_PRICE_BDT = 50;
 export const MULTI5_CONCURRENT_LINKS = 5;
+export const PROXY_UNLOCK_PLAN_ID = 'proxy_unlock' as const;
 
 export const CREDIT_PACK_100 = {
   planId: 'credits_100' as const,
@@ -70,6 +82,16 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
   creditsAmount: number;
   isCreditPack: boolean;
 } {
+  if (planId === 'proxy_unlock') {
+    return {
+      planId: 'proxy_unlock',
+      title: 'Proxy Unlock (Foreign IP)',
+      priceBdt: PROXY_UNLOCK_PRICE_BDT,
+      banglaPrice: '৯০ টাকা',
+      creditsAmount: 0,
+      isCreditPack: false,
+    };
+  }
   if (planId === 'credits_100') {
     return {
       planId: 'credits_100',
@@ -336,7 +358,8 @@ export function subscribeMyPaymentRequests(
   _uid: string,
   onUpdate: (requests: PaymentRequestRecord[]) => void,
   onError?: (err: Error) => void,
-  onVisitCredits?: (visitCredits: number) => void
+  onVisitCredits?: (visitCredits: number) => void,
+  onProxyEntitlement?: (entitlement: ProxyEntitlementRecord | null) => void
 ): () => void {
   return createPollingSubscription<PaymentRequestRecord[]>(
     'payments-me',
@@ -344,10 +367,14 @@ export function subscribeMyPaymentRequests(
       const res = await apiRequest<{
         requests: PaymentRequestRecord[];
         entitlement: MultiEntitlementRecord | null;
+        proxyEntitlement?: ProxyEntitlementRecord | null;
         visitCredits?: number;
       }>('/api/payments/me');
       if (onVisitCredits && typeof res.visitCredits === 'number') {
         onVisitCredits(res.visitCredits);
+      }
+      if (onProxyEntitlement) {
+        onProxyEntitlement(res.proxyEntitlement ?? null);
       }
       return res.requests || [];
     },

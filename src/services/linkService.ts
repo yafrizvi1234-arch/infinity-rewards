@@ -350,17 +350,32 @@ export async function deleteLinkSecure(params: {
   emitSyncTopics('links-approved', 'links-mine', 'admin-overview');
 }
 
+export interface ExternalLinkOpenResult {
+  id: string;
+  impressionStatus?: 'delivered' | 'pending' | 'skipped';
+  ownerProxyUnlocked?: boolean;
+  proxyVisit?: {
+    ok?: boolean;
+    queued?: boolean;
+    routedVia?: 'proxy' | 'direct_bd';
+    directVisitUrl?: string;
+    skipped?: boolean;
+    pendingCredit?: boolean;
+    reason?: string;
+  } | null;
+}
+
 export async function recordExternalLinkOpen(params: {
   uid: string;
   link: ManagedLink;
   deviceProfile?: 'mixed' | 'mobile' | 'desktop';
   proxyGeoMode?: ProxyGeoMode;
   preferredGeos?: string[];
-}): Promise<string> {
+}): Promise<ExternalLinkOpenResult> {
   // ইউজারের Proxy GEO সেটিংস (ডিফল্ট Tier-1) অনুযায়ী বিদেশি রেসিডেন্সিয়াল প্রক্সি দেশ নির্বাচন করা হচ্ছে।
   const targetCountry = pickProxyCountryForVisit(params.proxyGeoMode, params.preferredGeos);
 
-  const res = await apiRequest<{ id: string; proxyVisit?: unknown }>(
+  const res = await apiRequest<ExternalLinkOpenResult>(
     '/api/links/visit-open',
     {
       method: 'POST',
@@ -379,7 +394,7 @@ export async function recordExternalLinkOpen(params: {
   );
 
   emitSyncTopics('links-visits');
-  return res.id;
+  return res;
 }
 
 export async function reportLinkSecure(params: {
