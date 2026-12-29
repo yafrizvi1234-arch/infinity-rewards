@@ -180,6 +180,15 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
   const [isPaused, setIsPaused] = useState(false);
   const [showPreview, setShowPreview] = useState(true);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [pillPos, setPillPos] = useState<{ x: number; y: number } | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    moved: boolean;
+  } | null>(null);
   const [cycleDurationSec, setCycleDurationSec] = useState(DWELL_MIN_SEC);
   const [elapsedActiveMs, setElapsedActiveMs] = useState(0);
   const [activeBatchIds, setActiveBatchIds] = useState<string[]>([]);
@@ -321,6 +330,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
       isPausedRef.current = false;
       setIsPaused(false);
       setIsExpanded(false);
+      setPillPos(null);
       elapsedBeforePauseMsRef.current = 0;
       batchStartedAtMsRef.current = Date.now();
       elapsedActiveMsRef.current = 0; setElapsedActiveMs(0);
@@ -548,6 +558,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
     pipErrorText,
     showNativeVideo,
     dismissNativeVideo,
+    dismissPipError,
     browserName,
     canvasRef,
     videoRef,
@@ -577,18 +588,62 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
 
   const handleMinimizePip = async () => {
     const outcome = await togglePip();
-    if (outcome === 'opened') {
-      // OS-level floating mini window is now floating at the screen corner outside the app
-      setIsExpanded(false);
-      setShowPreview(false);
-    } else if (outcome === 'closed') {
+    if (outcome === 'closed') {
       setShowPreview(true);
-    } else if (outcome === 'native_player') {
-      // Collapse main preview so the native video PiP toggle sits cleanly in a compact bar
+    } else {
+      // Immediately collapse into compact pill for 'opened', 'fullscreen_pip',
+      // 'native_player', 'blocked', or 'unsupported' so Minimize ALWAYS responds cleanly!
       setIsExpanded(false);
       setShowPreview(false);
     }
-    // If 'blocked' or 'unsupported', do NOT falsely collapse inside the app corner — keep controls & notice visible
+  };
+
+  const handleMinimizeToPill = () => {
+    setIsExpanded(false);
+    setShowPreview(false);
+  };
+
+  const handlePillPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button')) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const originX = pillPos ? pillPos.x : rect.left;
+    const originY = pillPos ? pillPos.y : rect.top;
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX,
+      originY,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handlePillPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      drag.moved = true;
+    }
+    const maxX = Math.max(8, window.innerWidth - 260);
+    const maxY = Math.max(8, window.innerHeight - 60);
+    const nextX = Math.max(8, Math.min(maxX, drag.originX + dx));
+    const nextY = Math.max(8, Math.min(maxY, drag.originY + dy));
+    setPillPos({ x: nextX, y: nextY });
+  };
+
+  const handlePillPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore already released pointer capture
+    }
   };
 
   if (!isOpen) return null;
@@ -614,16 +669,23 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
     ? (multi5DaysLeft === 1 ? '1d' : `${multi5DaysLeft}d`)
     : '';
   const isCompactMinimized = !isExpanded && !showPreview;
+  const pillInlineStyle: React.CSSProperties | undefined =
+    isCompactMinimized && pillPos && !showNativeVideo
+      ? { left: pillPos.x, top: pillPos.y, right: 'auto', bottom: 'auto' }
+      : undefined;
 
   return (
     <aside
       aria-label="In-app proxied visit dock"
+      style={pillInlineStyle}
       className={`fixed z-40 transition-all ${
         isExpanded
           ? 'inset-2 sm:inset-5'
-          : isCompactMinimized
-            ? 'right-3 bottom-[72px] left-auto w-auto max-w-[calc(100vw-24px)] sm:max-w-[390px] lg:right-5 lg:bottom-5'
-            : `right-3 bottom-[72px] left-3 lg:right-5 lg:bottom-5 lg:left-auto ${isMultiRunning ? 'lg:w-[690px]' : 'lg:w-[550px]'}`
+          : isCompactMinimized && !showNativeVideo
+            ? 'right-3 bottom-[76px] w-auto lg:right-5 lg:bottom-5'
+            : isCompactMinimized
+              ? 'right-3 bottom-[72px] left-3 max-w-[360px] lg:right-5 lg:bottom-5 lg:left-auto'
+              : `right-3 bottom-[72px] left-3 lg:right-5 lg:bottom-5 lg:left-auto ${isMultiRunning ? 'lg:w-[690px]' : 'lg:w-[550px]'}`
       }`}
     >
       <AnimatePresence>
@@ -646,6 +708,110 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
         )}
       </AnimatePresence>
 
+      {isCompactMinimized && !showNativeVideo ? (
+        <div className="flex flex-col items-end gap-1.5">
+          {pipErrorText && !isPipActive && (
+            <div
+              role="status"
+              className="flex max-w-[270px] items-center gap-1.5 rounded-xl border border-amber-400/35 bg-[#090d20]/95 px-2.5 py-1.5 text-[10px] leading-tight text-amber-100 shadow-lg backdrop-blur-xl"
+            >
+              <span className="min-w-0 flex-1">{pipErrorText}</span>
+              <button
+                type="button"
+                onClick={dismissPipError}
+                aria-label="Dismiss tip"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-white/10 text-amber-100 hover:bg-white/20"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
+          <div
+            onPointerDown={handlePillPointerDown}
+            onPointerMove={handlePillPointerMove}
+            onPointerUp={handlePillPointerUp}
+            onPointerCancel={handlePillPointerUp}
+            className={`touch-none select-none rounded-full p-[1.5px] shadow-[0_0_24px_-4px_rgba(0,245,255,0.55)] cursor-grab active:cursor-grabbing ${
+              isPipActive
+                ? 'bg-gradient-to-r from-[#00FF87] via-[#00F5FF] to-[#B84DFF]'
+                : 'bg-gradient-to-r from-[#00F5FF] via-[#B84DFF] to-[#FF2E93]'
+            }`}
+          >
+            <div className="flex h-10 items-center gap-1.5 rounded-full bg-[#040713]/95 px-2.5 backdrop-blur-xl">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  isPaused
+                    ? 'bg-[#FFB800]'
+                    : itemIsProcessing
+                      ? 'animate-ping bg-[#00F5FF]'
+                      : 'animate-pulse bg-[#00FF87]'
+                }`}
+              />
+              <span className="font-mono-num whitespace-nowrap text-xs font-extrabold text-[#67E8F9]">
+                {activeItems.length > 0
+                  ? itemIsProcessing
+                    ? '...'
+                    : `${remainingSec}s`
+                  : 'WAIT'}
+              </span>
+              <span className="font-mono-num whitespace-nowrap text-[10px] font-semibold text-slate-300">
+                · {completedCount}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => void handleMinimizePip()}
+                aria-label={isPipActive ? 'Close floating PiP window' : 'Float window over apps'}
+                title="Float over other apps"
+                className={`ml-0.5 flex h-7 w-7 items-center justify-center rounded-full border transition-colors ${
+                  isPipActive
+                    ? 'border-[#00FF87]/65 bg-[#00FF87]/20 text-[#00FF87]'
+                    : 'border-[#00F5FF]/45 bg-[#00F5FF]/15 text-[#67E8F9] hover:bg-[#00F5FF]/25'
+                }`}
+              >
+                <PictureInPicture2 className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPausedState(!isPaused)}
+                aria-label={isPaused ? 'Resume auto visit' : 'Pause auto visit'}
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/12 bg-white/5 text-slate-100 hover:bg-white/12"
+              >
+                {isPaused ? (
+                  <Play className="h-3.5 w-3.5 text-[#00FF87]" />
+                ) : (
+                  <Pause className="h-3.5 w-3.5 text-[#00F5FF]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPillPos(null);
+                  setShowPreview(true);
+                }}
+                aria-label="Restore dock"
+                title="Restore visit dock"
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/12 bg-white/5 text-slate-100 hover:bg-white/12"
+              >
+                <Maximize2 className="h-3.5 w-3.5 text-[#FFB800]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Stop and close visit dock"
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-rose-400/35 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+      <>
       <div className={`rounded-2xl p-[1.5px] transition-all duration-300 ${
         celebrationBurst
           ? 'bg-gradient-to-r from-[#00FF87] via-[#00F5FF] via-[#B84DFF] to-[#FFB800] shadow-[0_0_36px_-6px_rgba(0,255,135,0.55)]'
@@ -732,7 +898,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
               </button>
 
               {!isExpanded && (
-                <button type="button" onClick={() => setShowPreview((s) => !s)} aria-label={showPreview ? 'Collapse viewer' : 'Show viewer'} className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10">
+                <button type="button" onClick={handleMinimizeToPill} aria-label="Minimize to floating pill" title="Minimize to mini floating pill" className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-slate-200 hover:bg-white/10">
                   {showPreview ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
                 </button>
               )}
@@ -803,50 +969,18 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
           {pipErrorText && !isPipActive && (
             <div
               role="alert"
-              className="flex shrink-0 items-start justify-between gap-2 border-t border-amber-400/35 bg-amber-500/12 px-3 py-2 text-[11px] leading-snug text-amber-100"
+              className="flex shrink-0 items-center justify-between gap-2 border-t border-amber-400/35 bg-amber-500/12 px-3 py-1.5 text-[11px] leading-snug text-amber-100"
             >
               <span>{pipErrorText}</span>
-              {showNativeVideo && (
-                <button
-                  type="button"
-                  onClick={dismissNativeVideo}
-                  className="shrink-0 rounded-md border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-400/25"
-                >
-                  Hide
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={showNativeVideo ? dismissNativeVideo : dismissPipError}
+                className="shrink-0 rounded-md border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-400/25"
+              >
+                {showNativeVideo ? 'Hide' : 'OK'}
+              </button>
             </div>
           )}
-
-          <div
-            className={
-              showNativeVideo && !isPipActive
-                ? 'shrink-0 border-t border-[#00F5FF]/25 bg-[#040713] px-3 py-2'
-                : 'pointer-events-none fixed right-0 bottom-0 z-0 h-[90px] w-[160px] overflow-hidden opacity-[0.01]'
-            }
-          >
-            {showNativeVideo && !isPipActive && (
-              <p className="mb-1.5 text-[10px] font-semibold text-[#67E8F9]">
-                {browserName} Native PiP · Tap the video&apos;s Picture-in-Picture icon to pop out
-              </p>
-            )}
-            <video
-              ref={videoRef}
-              width={480}
-              height={270}
-              autoPlay
-              muted
-              playsInline
-              loop
-              controls={showNativeVideo && !isPipActive}
-              aria-hidden={!(showNativeVideo && !isPipActive)}
-              className={
-                showNativeVideo && !isPipActive
-                  ? 'mx-auto block aspect-video w-full max-w-[340px] rounded-xl border border-[#00F5FF]/35 bg-[#050814] shadow-[0_0_20px_-8px_rgba(0,245,255,0.45)]'
-                  : 'h-full w-full'
-              }
-            />
-          </div>
 
           {activeItems.length > 0 ? (
             <div className={showPreview || isExpanded ? 'flex min-h-0 flex-1 flex-col border-t border-white/10 bg-[#040713]/90' : 'pointer-events-none h-0 overflow-hidden opacity-0'}>
@@ -1001,13 +1135,54 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
         </div>
       </div>
 
-      {/* Non-degenerate off-layer canvas node so all browsers reliably capture the live HUD stream for OS Picture-in-Picture */}
+      </>
+      )}
+
+      {/* Single persistent video + canvas elements (never unmounted when toggling minimized pill) */}
+      <div
+        className={
+          showNativeVideo && !isPipActive
+            ? 'mt-2 rounded-xl border border-[#00F5FF]/30 bg-[#040713]/95 p-2 shadow-xl backdrop-blur-xl'
+            : 'pointer-events-none fixed right-0 bottom-0 z-0 h-[124px] w-[220px] overflow-hidden opacity-[0.01]'
+        }
+      >
+        {showNativeVideo && !isPipActive && (
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <p className="text-[10px] font-semibold text-[#67E8F9]">
+              {browserName} Native PiP · Tap the video&apos;s PiP icon
+            </p>
+            <button
+              type="button"
+              onClick={dismissNativeVideo}
+              className="rounded-md border border-white/15 bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-slate-200 hover:bg-white/20"
+            >
+              Hide
+            </button>
+          </div>
+        )}
+        <video
+          ref={videoRef}
+          width={480}
+          height={270}
+          autoPlay
+          muted
+          playsInline
+          loop
+          controls={showNativeVideo && !isPipActive}
+          aria-hidden={!(showNativeVideo && !isPipActive)}
+          className={
+            showNativeVideo && !isPipActive
+              ? 'mx-auto block aspect-video w-full max-w-[320px] rounded-lg border border-[#00F5FF]/30 bg-[#050814]'
+              : 'h-full w-full'
+          }
+        />
+      </div>
       <canvas
         ref={canvasRef}
         width={480}
         height={270}
         aria-hidden="true"
-        className="pointer-events-none fixed right-0 bottom-0 -z-10 h-[90px] w-[160px] opacity-[0.02]"
+        className="pointer-events-none fixed right-0 bottom-0 -z-10 h-[124px] w-[220px] opacity-[0.02]"
       />
     </aside>
   );

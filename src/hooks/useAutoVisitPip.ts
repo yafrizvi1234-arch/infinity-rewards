@@ -14,8 +14,14 @@ export interface AutoVisitPipState {
   readyOwnersCount: number;
 }
 
-export type PipToggleOutcome = 'opened' | 'closed' | 'native_player' | 'unsupported' | 'blocked';
-export type PipKind = 'none' | 'document' | 'video';
+export type PipToggleOutcome =
+  | 'opened'
+  | 'closed'
+  | 'fullscreen_pip'
+  | 'native_player'
+  | 'unsupported'
+  | 'blocked';
+export type PipKind = 'none' | 'document' | 'video' | 'fullscreen';
 
 interface UseAutoVisitPipOptions extends AutoVisitPipState {
   onTogglePause: (paused?: boolean) => void;
@@ -28,6 +34,7 @@ interface SafariVideoElement extends HTMLVideoElement {
   webkitSupportsPresentationMode?: (mode: string) => boolean;
   webkitSetPresentationMode?: (mode: string) => void;
   webkitPresentationMode?: string;
+  webkitRequestFullscreen?: () => Promise<void> | void;
 }
 
 interface DocumentPictureInPictureApi {
@@ -72,21 +79,18 @@ function detectBrowserNameSync(): string {
 
 function getBrowserPipTip(browserName: string, inFrame: boolean): string {
   if (inFrame) {
-    return 'প্রিভিউ ফ্রেম ফ্লোটিং উইন্ডো ব্লক করে। Brave, Chrome, Edge, Opera, Firefox বা যেকোনো ব্রাউজারে সরাসরি ওপেন করুন।';
-  }
-  if (browserName === 'Brave') {
-    return 'উপরে বাম পাশে "X" চিহ্ন থাকলে এটি Custom Tab—উপরের ⋮ → "Open in Brave" দিন। তারপর Settings → Apps → Brave → Picture-in-picture অন রাখুন, অথবা নিচের ভিডিওর PiP আইকনে ট্যাপ করুন।';
+    return 'প্রিভিউ ফ্রেম ফ্লোট ব্লক করে — ব্রাউজারে সরাসরি খুলুন।';
   }
   if (browserName === 'Firefox') {
-    return 'Firefox-এ নিচের লাইভ ভিডিও প্লেয়ারের ডানপাশের PiP আইকনে ট্যাপ করে স্ক্রিনের কোণায় ভাসিয়ে নিন।';
+    return 'ভিডিওর কোণার PiP আইকনে ট্যাপ করে ভাসিয়ে নিন।';
   }
   if (browserName === 'Safari') {
-    return 'Safari-তে নিচের লাইভ ভিডিও প্লেয়ারের Picture-in-Picture আইকনে ট্যাপ করুন।';
+    return 'ভিডিওর Picture-in-Picture আইকনে ট্যাপ করুন।';
   }
   if (browserName === 'DuckDuckGo') {
-    return 'DuckDuckGo ইন-অ্যাপ PiP সীমিত হলে নিচের ভিডিও প্লেয়ার বা মিনি বার ব্যবহার করুন; টাইমার ব্যাকগ্রাউন্ডে চলতে থাকবে।';
+    return 'মিনি পিল চালু হয়েছে — টাইমার ব্যাকগ্রাউন্ডে চলবে।';
   }
-  return `উপরে বাম পাশে "X" চিহ্ন থাকলে ⋮ → "Open in ${browserName}" দিন এবং ফোনের Settings → Apps → ${browserName} → Picture-in-picture অন রাখুন, অথবা নিচের ভিডিওর PiP আইকনে ট্যাপ করুন।`;
+  return `উপরে "X" থাকলে ⋮ → Open in ${browserName} দিন, অথবা মিনি পিল ব্যবহার করুন।`;
 }
 
 function truncateLabel(text: string, maxChars: number): string {
@@ -120,7 +124,8 @@ function drawRoundedRectPath(
 function drawPipCanvasFrame(
   canvas: HTMLCanvasElement,
   state: AutoVisitPipState,
-  pulseTick: number
+  pulseTick: number,
+  isFullscreenMode: boolean = false
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -268,9 +273,17 @@ function drawPipCanvasFrame(
   ctx.fillStyle = pulseTick % 2 === 0 ? 'rgba(0,245,255,0.28)' : 'rgba(0,255,135,0.28)';
   ctx.fillRect(pulseX, PIP_HEIGHT - 20, 4, 4);
 
-  ctx.fillStyle = '#64748B';
-  ctx.font = '500 11px "DM Sans", system-ui, sans-serif';
-  ctx.fillText('Floating over other apps · Auto Visit running', 24, 240);
+  ctx.fillStyle = isFullscreenMode ? '#00F5FF' : '#64748B';
+  ctx.font = isFullscreenMode
+    ? '700 13px "DM Sans", system-ui, sans-serif'
+    : '500 11px "DM Sans", system-ui, sans-serif';
+  ctx.fillText(
+    isFullscreenMode
+      ? 'Press Home button now to float over other apps'
+      : 'Floating over other apps · Auto Visit running',
+    24,
+    240
+  );
 
   // Bottom progress strip
   const barY = PIP_HEIGHT - 12;
@@ -430,6 +443,9 @@ export function useAutoVisitPip({
   const [pipErrorText, setPipErrorText] = useState<string | null>(null);
   const [showNativeVideo, setShowNativeVideo] = useState(false);
   const [browserName, setBrowserName] = useState<string>(() => detectBrowserNameSync());
+  const isFullscreenRef = useRef(false);
+  const isAndroidDevice =
+    typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -549,7 +565,12 @@ export function useAutoVisitPip({
 
     try {
       pulseTickRef.current += 1;
-      drawPipCanvasFrame(canvas, latestStateRef.current, pulseTickRef.current);
+      drawPipCanvasFrame(
+        canvas,
+        latestStateRef.current,
+        pulseTickRef.current,
+        isFullscreenRef.current
+      );
 
       if (
         !streamRef.current ||
@@ -563,7 +584,12 @@ export function useAutoVisitPip({
 
       // Draw a second tick frame immediately so Android Brave/Chrome always marks metadata ready
       pulseTickRef.current += 1;
-      drawPipCanvasFrame(canvas, latestStateRef.current, pulseTickRef.current);
+      drawPipCanvasFrame(
+        canvas,
+        latestStateRef.current,
+        pulseTickRef.current,
+        isFullscreenRef.current
+      );
 
       const track = streamRef.current.getVideoTracks()[0] as CanvasCaptureTrack | undefined;
       if (track && typeof track.requestFrame === 'function') {
@@ -633,10 +659,16 @@ export function useAutoVisitPip({
         video.webkitSetPresentationMode
       ) {
         video.webkitSetPresentationMode('inline');
+      } else if (
+        doc?.fullscreenElement === video &&
+        typeof doc.exitFullscreen === 'function'
+      ) {
+        await doc.exitFullscreen();
       }
     } catch {
       // Ignore exit errors cleanly
     } finally {
+      isFullscreenRef.current = false;
       setIsPipActive(false);
       setPipKind('none');
     }
@@ -713,14 +745,40 @@ export function useAutoVisitPip({
       }
     };
 
+    const handleFullscreenChange = () => {
+      const fsEl =
+        document.fullscreenElement ||
+        (document as Document & { webkitFullscreenElement?: Element | null })
+          .webkitFullscreenElement;
+      const inFs = fsEl === video;
+      isFullscreenRef.current = inFs;
+      if (canvasRef.current) {
+        pulseTickRef.current += 1;
+        drawPipCanvasFrame(canvasRef.current, latestStateRef.current, pulseTickRef.current, inFs);
+      }
+      if (inFs) {
+        setPipErrorText(null);
+        setShowNativeVideo(false);
+        setIsPipActive(true);
+        setPipKind('fullscreen');
+      } else if (!docPipWindowRef.current && !document.pictureInPictureElement) {
+        setIsPipActive(false);
+        setPipKind('none');
+      }
+    };
+
     video.addEventListener('enterpictureinpicture', handleEnter);
     video.addEventListener('leavepictureinpicture', handleLeave);
     video.addEventListener('webkitpresentationmodechanged', handleWebkitChange);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
 
     return () => {
       video.removeEventListener('enterpictureinpicture', handleEnter);
       video.removeEventListener('leavepictureinpicture', handleLeave);
       video.removeEventListener('webkitpresentationmodechanged', handleWebkitChange);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
     };
   }, [isOpen]);
 
@@ -732,7 +790,12 @@ export function useAutoVisitPip({
     }
     if ((isPipActive || showNativeVideo) && canvasRef.current) {
       pulseTickRef.current += 1;
-      drawPipCanvasFrame(canvasRef.current, latestStateRef.current, pulseTickRef.current);
+      drawPipCanvasFrame(
+        canvasRef.current,
+        latestStateRef.current,
+        pulseTickRef.current,
+        isFullscreenRef.current
+      );
     }
   }, [
     isOpen,
@@ -896,7 +959,7 @@ export function useAutoVisitPip({
     // 2) Standard Video PiP (Brave Android/Desktop, Chrome, Edge, Opera, Samsung Internet, Yandex, UC)
     //    & Safari Video PiP (macOS/iOS) — invoked synchronously without prior `await`!
     const media = ensurePrewarmedVideoStream();
-    if (media && (hasStandardVideoPip || hasSafariVideoPip)) {
+    if (media) {
       const { video } = media;
       video.disablePictureInPicture = false;
       video.muted = true;
@@ -919,13 +982,14 @@ export function useAutoVisitPip({
           video.addEventListener('canplay', done, { once: true });
         });
 
-      try {
-        const playPromise = video.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-          playPromise.catch(() => {});
-        }
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {});
+      }
 
-        if (hasStandardVideoPip && typeof video.requestPictureInPicture === 'function') {
+      // 2a) Standard Web Video PiP (try whenever method exists, even on Android forks)
+      if (hasStandardVideoPip && typeof video.requestPictureInPicture === 'function') {
+        try {
           try {
             await video.requestPictureInPicture();
           } catch (firstErr) {
@@ -942,33 +1006,72 @@ export function useAutoVisitPip({
           setIsPipActive(true);
           setPipKind('video');
           onFeedbackRef.current?.(
-            'স্ক্রিনের কোণায় ফ্লোটিং উইন্ডো চালু হয়েছে! এখন অন্য যেকোনো অ্যাপ চালাতে পারবেন।'
+            'স্ক্রিনের কোণায় ফ্লোটিং উইন্ডো চালু হয়েছে!'
           );
           return 'opened';
+        } catch {
+          // Continue to Safari / Android Fullscreen-to-PiP fallback
         }
-        if (
-          hasSafariVideoPip &&
-          video.webkitSupportsPresentationMode?.('picture-in-picture') &&
-          video.webkitSetPresentationMode
-        ) {
+      }
+
+      // 2b) Safari iOS/macOS presentation mode PiP
+      if (
+        hasSafariVideoPip &&
+        video.webkitSupportsPresentationMode?.('picture-in-picture') &&
+        video.webkitSetPresentationMode
+      ) {
+        try {
           video.webkitSetPresentationMode('picture-in-picture');
           setShowNativeVideo(false);
           setIsPipActive(true);
           setPipKind('video');
           onFeedbackRef.current?.(
-            'স্ক্রিনের কোণায় ফ্লোটিং উইন্ডো চালু হয়েছে! এখন অন্য যেকোনো অ্যাপ চালাতে পারবেন।'
+            'স্ক্রিনের কোণায় ফ্লোটিং উইন্ডো চালু হয়েছে!'
           );
           return 'opened';
+        } catch {
+          // Continue to fallback
         }
-      } catch {
-        // Fall through to visible native video PiP player (Firefox / Brave strict / Custom Tab / Safari)
       }
-    }
 
-    // 3) Universal Native Video Player Fallback (Firefox PiP toggle, Safari, Brave strict Shields, DuckDuckGo)
-    if (media) {
-      setShowNativeVideo(true);
-      void media.video.play().catch(() => {});
+      // 2c) Android Chrome/Brave OS-level PiP via Fullscreen Video:
+      //     Android Chromium disables document.pictureInPictureEnabled; entering fullscreen
+      //     on a playing >=200px video lets the Android Home button pop it into OS PiP!
+      if (isAndroidDevice && !inFrame) {
+        const fsFn = video.requestFullscreen || video.webkitRequestFullscreen;
+        if (typeof fsFn === 'function') {
+          try {
+            isFullscreenRef.current = true;
+            if (canvasRef.current) {
+              pulseTickRef.current += 1;
+              drawPipCanvasFrame(
+                canvasRef.current,
+                latestStateRef.current,
+                pulseTickRef.current,
+                true
+              );
+            }
+            const fsRes = fsFn.call(video);
+            if (fsRes && typeof (fsRes as Promise<void>).then === 'function') {
+              await fsRes;
+            }
+            setShowNativeVideo(false);
+            setIsPipActive(true);
+            setPipKind('fullscreen');
+            onFeedbackRef.current?.(
+              'এখন ফোনের Home বাটন চাপুন — স্ক্রিনের কোণায় ভেসে থাকবে!'
+            );
+            return 'fullscreen_pip';
+          } catch {
+            isFullscreenRef.current = false;
+            // Fall through to concise mini pill + tip (e.g. Custom Tab blocks fullscreen PiP)
+          }
+        }
+      }
+
+      // 3) Universal Native Video Player Fallback (Desktop Firefox, iOS fallback, Brave Custom Tab)
+      setShowNativeVideo(browserName === 'Firefox' || browserName === 'Safari');
+      void video.play().catch(() => {});
       const tip = getBrowserPipTip(browserName, inFrame);
       setPipErrorText(tip);
       onFeedbackRef.current?.(tip);
@@ -986,9 +1089,14 @@ export function useAutoVisitPip({
     exitPip,
     hasSafariVideoPip,
     hasStandardVideoPip,
+    isAndroidDevice,
     isPipActive,
     syncDocumentPipUi,
   ]);
+
+  const dismissPipError = useCallback(() => {
+    setPipErrorText(null);
+  }, []);
 
   return {
     isPipSupported,
@@ -997,7 +1105,9 @@ export function useAutoVisitPip({
     pipErrorText,
     showNativeVideo,
     dismissNativeVideo,
+    dismissPipError,
     browserName,
+    isAndroidDevice,
     canvasRef,
     videoRef,
     togglePip,
