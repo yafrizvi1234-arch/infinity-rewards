@@ -43,9 +43,13 @@ export const DEFAULT_COOLDOWN_SEC = 18 * 3600;
 export const MULTI5_PLAN_ID = 'multi_5';
 export const MULTI5_PRICE_BDT = 50;
 export const MULTI5_CONCURRENT_LINKS = 5;
+export const BYTES_PER_MB = 1024 * 1024;
 export const PROXY_UNLOCK_PLAN_ID = 'proxy_unlock';
+export const PROXY_200MB_PLAN_ID = 'proxy_200mb';
+export const PROXY_500MB_PLAN_ID = 'proxy_500mb';
+export const PROXY_800MB_PLAN_ID = 'proxy_800mb';
 export const PROXY_UNLOCK_PRICE_BDT = 90;
-export const PROXY_UNLOCK_SUBSCRIPTION_DAYS = 30;
+export const PROXY_UNLOCK_SUBSCRIPTION_DAYS = 365;
 export const PROXY_UNLOCK_SUBSCRIPTION_MS = PROXY_UNLOCK_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
 export const CREDITS_100_PLAN_ID = 'credits_100';
 export const CREDITS_100_PRICE_BDT = 50;
@@ -58,21 +62,62 @@ export const REFERRAL_BONUS_CREDITS = 50;
 export type SupportedPaymentPlanId =
   | 'multi_5'
   | 'proxy_unlock'
+  | 'proxy_200mb'
+  | 'proxy_500mb'
+  | 'proxy_800mb'
   | 'credits_100'
   | 'credits_200';
+
+export function isProxyPlanId(planId?: unknown): boolean {
+  return (
+    planId === PROXY_200MB_PLAN_ID ||
+    planId === PROXY_500MB_PLAN_ID ||
+    planId === PROXY_800MB_PLAN_ID ||
+    planId === PROXY_UNLOCK_PLAN_ID
+  );
+}
 
 export function resolvePaymentPlan(rawPlanId?: unknown): {
   planId: SupportedPaymentPlanId;
   amountBdt: number;
   creditsAmount: number;
+  proxyMbAmount: number;
   label: string;
 } {
+  if (rawPlanId === PROXY_200MB_PLAN_ID) {
+    return {
+      planId: 'proxy_200mb',
+      amountBdt: 50,
+      creditsAmount: 0,
+      proxyMbAmount: 200,
+      label: 'Proxy Data · 200 MB',
+    };
+  }
+  if (rawPlanId === PROXY_500MB_PLAN_ID) {
+    return {
+      planId: 'proxy_500mb',
+      amountBdt: 100,
+      creditsAmount: 0,
+      proxyMbAmount: 500,
+      label: 'Proxy Data · 500 MB',
+    };
+  }
+  if (rawPlanId === PROXY_800MB_PLAN_ID) {
+    return {
+      planId: 'proxy_800mb',
+      amountBdt: 150,
+      creditsAmount: 0,
+      proxyMbAmount: 800,
+      label: 'Proxy Data · 800 MB',
+    };
+  }
   if (rawPlanId === PROXY_UNLOCK_PLAN_ID) {
     return {
       planId: 'proxy_unlock',
       amountBdt: PROXY_UNLOCK_PRICE_BDT,
       creditsAmount: 0,
-      label: 'Proxy Unlock (30d)',
+      proxyMbAmount: 500,
+      label: 'Proxy Unlock (Legacy 500 MB)',
     };
   }
   if (rawPlanId === CREDITS_100_PLAN_ID) {
@@ -80,6 +125,7 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
       planId: 'credits_100',
       amountBdt: CREDITS_100_PRICE_BDT,
       creditsAmount: CREDITS_100_AMOUNT,
+      proxyMbAmount: 0,
       label: '100 Visit Credits',
     };
   }
@@ -88,6 +134,7 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
       planId: 'credits_200',
       amountBdt: CREDITS_200_PRICE_BDT,
       creditsAmount: CREDITS_200_AMOUNT,
+      proxyMbAmount: 0,
       label: '200 Visit Credits',
     };
   }
@@ -96,6 +143,7 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
       planId: 'multi_5',
       amountBdt: MULTI5_PRICE_BDT,
       creditsAmount: 0,
+      proxyMbAmount: 0,
       label: 'Multi (5)',
     };
   }
@@ -1359,15 +1407,14 @@ export async function getApprovedLinks() {
           .select({
             uid: proxyEntitlements.uid,
             active: proxyEntitlements.active,
-            expiresAt: proxyEntitlements.expiresAt,
+            remainingBytes: proxyEntitlements.remainingBytes,
           })
           .from(proxyEntitlements)
           .where(inArray(proxyEntitlements.uid, ownerIds)),
       ]);
 
-      const nowMs = Date.now();
       for (const pe of proxyRows) {
-        if (pe.active && pe.expiresAt && pe.expiresAt.getTime() > nowMs) {
+        if (pe.active && (pe.remainingBytes ?? 0) > 0) {
           proxyUnlockedOwners.add(pe.uid);
         }
       }
@@ -1827,7 +1874,7 @@ export async function recordExternalLinkOpen(params: {
       const proxyEntRows = await tx
         .select({
           active: proxyEntitlements.active,
-          expiresAt: proxyEntitlements.expiresAt,
+          remainingBytes: proxyEntitlements.remainingBytes,
         })
         .from(proxyEntitlements)
         .where(eq(proxyEntitlements.uid, targetLink.ownerId))
@@ -1836,8 +1883,7 @@ export async function recordExternalLinkOpen(params: {
       const ownerProxyUnlocked = Boolean(
         ownerProxyRow &&
           ownerProxyRow.active &&
-          ownerProxyRow.expiresAt &&
-          ownerProxyRow.expiresAt.getTime() > now.getTime()
+          (ownerProxyRow.remainingBytes ?? 0) > 0
       );
       const resolvedTargetUrl = targetLink.url || safeUrl;
 
@@ -1919,17 +1965,43 @@ export async function isUserProxyUnlocked(uid: string): Promise<boolean> {
     const rows = await db
       .select({
         active: proxyEntitlements.active,
-        expiresAt: proxyEntitlements.expiresAt,
+        remainingBytes: proxyEntitlements.remainingBytes,
       })
       .from(proxyEntitlements)
       .where(eq(proxyEntitlements.uid, uid))
       .limit(1);
     const row = rows[0];
-    return Boolean(
-      row && row.active && row.expiresAt && row.expiresAt.getTime() > Date.now()
-    );
+    return Boolean(row && row.active && (row.remainingBytes ?? 0) > 0);
   } catch (error) {
     wrapDbError(error, 'Failed to verify Proxy Unlock status.');
+  }
+}
+
+export async function deductProxyBytesForOwner(
+  uid: string,
+  bytesToDeduct: number
+): Promise<{ remainingBytes: number; active: boolean } | null> {
+  const safeBytes = Math.max(0, Math.round(Number.isFinite(bytesToDeduct) ? bytesToDeduct : 0));
+  if (!uid || safeBytes <= 0) return null;
+  try {
+    const now = new Date();
+    const updated = await db
+      .update(proxyEntitlements)
+      .set({
+        remainingBytes: sql`GREATEST(0, ${proxyEntitlements.remainingBytes} - ${safeBytes})`,
+        totalBytesUsed: sql`${proxyEntitlements.totalBytesUsed} + ${safeBytes}`,
+        active: sql`GREATEST(0, ${proxyEntitlements.remainingBytes} - ${safeBytes}) > 0`,
+        updatedAt: now,
+      })
+      .where(eq(proxyEntitlements.uid, uid))
+      .returning({
+        remainingBytes: proxyEntitlements.remainingBytes,
+        active: proxyEntitlements.active,
+      });
+    return updated[0] ?? null;
+  } catch (error) {
+    console.error('[proxy-bytes] Failed to deduct proxy bytes:', error);
+    return null;
   }
 }
 
@@ -2278,6 +2350,7 @@ function mapPaymentRow(row: typeof paymentRequests.$inferSelect) {
     planId: plan.planId,
     amountBdt: row.amountBdt,
     creditsAmount: plan.creditsAmount > 0 ? plan.creditsAmount : undefined,
+    proxyMbAmount: plan.proxyMbAmount > 0 ? plan.proxyMbAmount : undefined,
     paymentMethod: row.paymentMethod === 'nagad' ? ('nagad' as const) : ('bkash' as const),
     paymentNumber: row.paymentNumber,
     senderNumber: row.senderNumber ?? undefined,
@@ -2439,9 +2512,14 @@ export async function getMyPaymentsAndEntitlement(uid: string) {
       proxyEntitlement: proxyEnt
         ? {
             uid: proxyEnt.uid,
-            planId: PROXY_UNLOCK_PLAN_ID as 'proxy_unlock',
-            active: proxyEnt.active,
+            planId: (isProxyPlanId(proxyEnt.planId)
+              ? proxyEnt.planId
+              : PROXY_200MB_PLAN_ID) as 'proxy_unlock' | 'proxy_200mb' | 'proxy_500mb' | 'proxy_800mb',
+            active: proxyEnt.active && (proxyEnt.remainingBytes ?? 0) > 0,
             amountBdt: proxyEnt.amountBdt,
+            totalBytesPurchased: Math.max(0, Number(proxyEnt.totalBytesPurchased ?? 0)),
+            totalBytesUsed: Math.max(0, Number(proxyEnt.totalBytesUsed ?? 0)),
+            remainingBytes: Math.max(0, Number(proxyEnt.remainingBytes ?? 0)),
             sourceRequestId: proxyEnt.sourceRequestId,
             transactionId: proxyEnt.transactionId,
             approvedBy: proxyEnt.approvedBy,
@@ -2650,8 +2728,8 @@ export async function reviewPaymentRequest(params: {
             (params.decision === 'approved'
               ? plan.creditsAmount > 0
                 ? `Payment verified — ${plan.creditsAmount} Visit Credits added to your ID.`
-                : plan.planId === PROXY_UNLOCK_PLAN_ID
-                  ? 'Payment verified — Proxy Unlock (30 days) activated/extended.'
+                : plan.proxyMbAmount > 0
+                  ? `Payment verified — ${plan.proxyMbAmount} MB Proxy Data added to your account.`
                   : 'Payment verified — Multi (5) subscription activated/extended.'
               : 'Payment proof could not be verified.'),
           reviewedBy: params.adminUid,
@@ -2690,7 +2768,8 @@ export async function reviewPaymentRequest(params: {
           };
         }
 
-        if (plan.planId === PROXY_UNLOCK_PLAN_ID) {
+        if (isProxyPlanId(plan.planId)) {
+          const addBytes = plan.proxyMbAmount * BYTES_PER_MB;
           const existingProxyRows = await tx
             .select()
             .from(proxyEntitlements)
@@ -2698,44 +2777,40 @@ export async function reviewPaymentRequest(params: {
             .limit(1);
 
           const existingProxy = existingProxyRows[0];
-          const nowMs = now.getTime();
-          const existingProxyExpiresMs = existingProxy
-            ? existingProxy.expiresAt
-              ? existingProxy.expiresAt.getTime()
-              : existingProxy.activatedAt.getTime() + PROXY_UNLOCK_SUBSCRIPTION_MS
-            : 0;
-          const nextProxyExpiresMs =
-            existingProxy && existingProxy.active && existingProxyExpiresMs > nowMs
-              ? existingProxyExpiresMs + PROXY_UNLOCK_SUBSCRIPTION_MS
-              : nowMs + PROXY_UNLOCK_SUBSCRIPTION_MS;
-          const nextProxyExpiresAt = new Date(nextProxyExpiresMs);
+          const nextExpiresAt = new Date(now.getTime() + PROXY_UNLOCK_SUBSCRIPTION_MS);
 
           if (existingProxy) {
             await tx
               .update(proxyEntitlements)
               .set({
+                planId: plan.planId,
                 active: true,
-                amountBdt: PROXY_UNLOCK_PRICE_BDT,
+                amountBdt: plan.amountBdt,
+                totalBytesPurchased: sql`${proxyEntitlements.totalBytesPurchased} + ${addBytes}`,
+                remainingBytes: sql`${proxyEntitlements.remainingBytes} + ${addBytes}`,
                 sourceRequestId: paymentReq.id,
                 transactionId: paymentReq.transactionId,
                 approvedBy: params.adminUid,
                 approvedByEmail: params.adminEmail.slice(0, 120),
-                expiresAt: nextProxyExpiresAt,
+                expiresAt: nextExpiresAt,
                 updatedAt: now,
               })
               .where(eq(proxyEntitlements.uid, paymentReq.uid));
           } else {
             await tx.insert(proxyEntitlements).values({
               uid: paymentReq.uid,
-              planId: PROXY_UNLOCK_PLAN_ID,
+              planId: plan.planId,
               active: true,
-              amountBdt: PROXY_UNLOCK_PRICE_BDT,
+              amountBdt: plan.amountBdt,
+              totalBytesPurchased: addBytes,
+              totalBytesUsed: 0,
+              remainingBytes: addBytes,
               sourceRequestId: paymentReq.id,
               transactionId: paymentReq.transactionId,
               approvedBy: params.adminUid,
               approvedByEmail: params.adminEmail.slice(0, 120),
               activatedAt: now,
-              expiresAt: nextProxyExpiresAt,
+              expiresAt: nextExpiresAt,
               updatedAt: now,
             });
           }
@@ -2744,9 +2819,9 @@ export async function reviewPaymentRequest(params: {
             id: crypto.randomUUID(),
             uid: paymentReq.uid,
             type: 'points',
-            title: 'Proxy Unlock Activated (30 Days)',
+            title: `Purchased ${plan.proxyMbAmount} MB Proxy Data`,
             description: `Approved ${plan.amountBdt} BDT ${paymentReq.paymentMethod.toUpperCase()} payment (${paymentReq.transactionId}) — Foreign IP visits enabled.`.slice(0, 180),
-            category: 'Proxy Unlock',
+            category: 'Proxy Data',
             pointsDelta: 0,
             targetId: paymentReq.id,
             createdAt: now,
@@ -2857,13 +2932,15 @@ export async function revokePaymentAccess(params: {
       }
       const paymentReq = rows[0];
       const isMulti5 = paymentReq.planId === MULTI5_PLAN_ID;
-      const isProxyUnlock = paymentReq.planId === PROXY_UNLOCK_PLAN_ID;
+      const isProxyUnlock = isProxyPlanId(paymentReq.planId);
       if (!isMulti5 && !isProxyUnlock) {
-        throw new DomainError('Only approved Multi (5) or Proxy Unlock requests can be revoked.');
+        throw new DomainError('Only approved Multi (5) or Proxy Data requests can be revoked.');
       }
       if (paymentReq.status !== 'approved') {
-        throw new DomainError('Only approved Multi (5) or Proxy Unlock requests can be revoked.');
+        throw new DomainError('Only approved Multi (5) or Proxy Data requests can be revoked.');
       }
+
+      const plan = resolvePaymentPlan(paymentReq.planId);
 
       await tx
         .update(paymentRequests)
@@ -2872,7 +2949,7 @@ export async function revokePaymentAccess(params: {
           adminNote:
             cleanNote ||
             (isProxyUnlock
-              ? 'Proxy Unlock access revoked by administrator.'
+              ? `Proxy Data (${plan.proxyMbAmount} MB) revoked by administrator.`
               : 'Multi (5) access revoked by administrator.'),
           reviewedBy: params.adminUid,
           reviewedByEmail: params.adminEmail.slice(0, 120),
@@ -2882,11 +2959,12 @@ export async function revokePaymentAccess(params: {
         .where(eq(paymentRequests.id, paymentReq.id));
 
       if (isProxyUnlock) {
+        const deductBytes = plan.proxyMbAmount * BYTES_PER_MB;
         await tx
           .update(proxyEntitlements)
           .set({
-            active: false,
-            expiresAt: now,
+            remainingBytes: sql`GREATEST(0, ${proxyEntitlements.remainingBytes} - ${deductBytes})`,
+            active: sql`GREATEST(0, ${proxyEntitlements.remainingBytes} - ${deductBytes}) > 0`,
             updatedAt: now,
           })
           .where(eq(proxyEntitlements.uid, paymentReq.uid));

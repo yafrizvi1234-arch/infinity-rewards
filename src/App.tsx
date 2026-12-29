@@ -45,8 +45,8 @@ import {
   DEFAULT_PAYMENT_NUMBERS,
   claimMulti5FreeTrialSecure,
   getMulti5SubscriptionStatus,
-  getProxyDaysLeft,
   isProxyEntitlementLive,
+  isProxyPlanId,
   reviewPaymentRequestSecure,
   revokeMulti5PaymentAccessSecure,
   submitMulti5PaymentRequest,
@@ -784,7 +784,6 @@ export default function App() {
   const multi5DaysLeft = multi5Status.daysLeft;
   const isMulti5Active = isAdmin || multi5Status.active;
   const isProxyUnlockActive = isProxyEntitlementLive(proxyEntitlement, nowMs);
-  const proxyUnlockDaysLeft = getProxyDaysLeft(proxyEntitlement, nowMs);
 
   // Automatically switch to Multi (5) once subscription activates; revert to Single when expired/revoked
   useEffect(() => {
@@ -1345,8 +1344,14 @@ export default function App() {
       setToastMessage('100 Credits (50 BDT) payment request submitted for admin approval');
     } else if (payload.planId === 'credits_200') {
       setToastMessage('200 Credits (100 BDT) payment request submitted for admin approval');
+    } else if (payload.planId === 'proxy_200mb') {
+      setToastMessage('200 MB Proxy Data (50 BDT) payment submitted for admin approval');
+    } else if (payload.planId === 'proxy_500mb') {
+      setToastMessage('500 MB Proxy Data (100 BDT) payment submitted for admin approval');
+    } else if (payload.planId === 'proxy_800mb') {
+      setToastMessage('800 MB Proxy Data (150 BDT) payment submitted for admin approval');
     } else if (payload.planId === 'proxy_unlock') {
-      setToastMessage('Proxy Unlock (90 BDT) payment request submitted for admin approval');
+      setToastMessage('Proxy Data payment request submitted for admin approval');
     } else {
       setToastMessage('Multi (5) payment request submitted for admin approval');
     }
@@ -1378,8 +1383,15 @@ export default function App() {
         const creditsAdded =
           request.creditsAmount ?? (request.planId === 'credits_200' ? 200 : 100);
         setToastMessage(`Approved & added ${creditsAdded} credits for ${request.userName}`);
-      } else if (request.planId === 'proxy_unlock') {
-        setToastMessage(`Proxy Unlock (30d) approved & activated for ${request.userName}`);
+      } else if (isProxyPlanId(request.planId)) {
+        const mbAdded =
+          request.proxyMbAmount ??
+          (request.planId === 'proxy_800mb'
+            ? 800
+            : request.planId === 'proxy_200mb'
+              ? 200
+              : 500);
+        setToastMessage(`Approved & added ${mbAdded} MB Proxy Data for ${request.userName}`);
       } else {
         setToastMessage(`Multi (5) approved & activated for ${request.userName}`);
       }
@@ -1398,8 +1410,8 @@ export default function App() {
       adminNote,
     });
     setToastMessage(
-      request.planId === 'proxy_unlock'
-        ? `Proxy Unlock revoked for ${request.userName}`
+      isProxyPlanId(request.planId)
+        ? `Proxy Data revoked for ${request.userName}`
         : `Multi (5) access revoked for ${request.userName}`
     );
   };
@@ -2126,7 +2138,7 @@ export default function App() {
   const hasPendingProxyPayment = useMemo(
     () =>
       myPaymentRequests.some(
-        (req) => req.status === 'pending' && req.planId === 'proxy_unlock'
+        (req) => req.status === 'pending' && isProxyPlanId(req.planId)
       ),
     [myPaymentRequests]
   );
@@ -2490,12 +2502,12 @@ export default function App() {
                   hasPendingMultiPayment={hasPendingMultiPayment}
                   hasPendingCreditPayment={hasPendingCreditPayment}
                   isProxyUnlockActive={isProxyUnlockActive}
-                  proxyUnlockDaysLeft={proxyUnlockDaysLeft}
+                  proxyEntitlement={proxyEntitlement}
                   hasPendingProxyPayment={hasPendingProxyPayment}
                   onUnlockShopItem={handleUnlockShopItem}
                   onApplyAccent={handleApplyAccent}
                   onOpenProLocked={() => openCheckoutModal('multi_5')}
-                  onOpenProxyUnlock={() => openCheckoutModal('proxy_unlock')}
+                  onOpenProxyUnlock={(planId) => openCheckoutModal(planId)}
                   onOpenBuyCredits={(planId) => openCheckoutModal(planId)}
                 />
               )}

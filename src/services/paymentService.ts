@@ -9,9 +9,11 @@ import {
   PaymentPlanId,
   PaymentRequestRecord,
   ProxyEntitlementRecord,
+  BYTES_PER_MB,
   PROXY_UNLOCK_DAYS,
   PROXY_UNLOCK_MS,
   PROXY_UNLOCK_PRICE_BDT,
+  formatProxyDataSize,
   isProxyEntitlementLive,
   getProxyDaysLeft,
   // NEW: Multi 5 monthly subscription & trial helpers
@@ -33,7 +35,7 @@ import {
 import { assertVerifiedAdminSession } from './linkService';
 import { uploadPaymentScreenshot } from './storageService';
 
-// Re-export Multi 5 & Proxy Unlock helpers so components can import from a single place
+// Re-export Multi 5 & Proxy Data helpers so components can import from a single place
 export {
   MULTI5_TRIAL_DAYS,
   MULTI5_TRIAL_MS,
@@ -44,9 +46,11 @@ export {
   getMulti5DaysLeft,
   computeNextMulti5ExpiryMs,
   isMulti5RenewalSoon,
+  BYTES_PER_MB,
   PROXY_UNLOCK_DAYS,
   PROXY_UNLOCK_MS,
   PROXY_UNLOCK_PRICE_BDT,
+  formatProxyDataSize,
   isProxyEntitlementLive,
   getProxyDaysLeft,
 };
@@ -55,6 +59,51 @@ export const MULTI5_PLAN_ID = 'multi_5' as const;
 export const MULTI5_PRICE_BDT = 50;
 export const MULTI5_CONCURRENT_LINKS = 5;
 export const PROXY_UNLOCK_PLAN_ID = 'proxy_unlock' as const;
+
+export type ProxyDataPlanId = 'proxy_200mb' | 'proxy_500mb' | 'proxy_800mb';
+
+export const PROXY_DATA_PACKS: Array<{
+  planId: ProxyDataPlanId;
+  mbAmount: number;
+  priceBdt: number;
+  banglaPrice: string;
+  title: string;
+  subtitle: string;
+}> = [
+  {
+    planId: 'proxy_200mb',
+    mbAmount: 200,
+    priceBdt: 50,
+    banglaPrice: '৫০ টাকা',
+    title: '200 MB Proxy Data',
+    subtitle: 'Starter pack · Foreign IP visits',
+  },
+  {
+    planId: 'proxy_500mb',
+    mbAmount: 500,
+    priceBdt: 100,
+    banglaPrice: '১০০ টাকা',
+    title: '500 MB Proxy Data',
+    subtitle: 'Best value · Foreign IP visits',
+  },
+  {
+    planId: 'proxy_800mb',
+    mbAmount: 800,
+    priceBdt: 150,
+    banglaPrice: '১৫০ টাকা',
+    title: '800 MB Proxy Data',
+    subtitle: 'Power pack · Foreign IP visits',
+  },
+];
+
+export function isProxyPlanId(planId?: PaymentPlanId | string | null): boolean {
+  return (
+    planId === 'proxy_200mb' ||
+    planId === 'proxy_500mb' ||
+    planId === 'proxy_800mb' ||
+    planId === 'proxy_unlock'
+  );
+}
 
 export const CREDIT_PACK_100 = {
   planId: 'credits_100' as const,
@@ -80,16 +129,33 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
   priceBdt: number;
   banglaPrice: string;
   creditsAmount: number;
+  proxyMbAmount: number;
   isCreditPack: boolean;
+  isProxyPack: boolean;
 } {
+  const proxyPack = PROXY_DATA_PACKS.find((p) => p.planId === planId);
+  if (proxyPack) {
+    return {
+      planId: proxyPack.planId,
+      title: proxyPack.title,
+      priceBdt: proxyPack.priceBdt,
+      banglaPrice: proxyPack.banglaPrice,
+      creditsAmount: 0,
+      proxyMbAmount: proxyPack.mbAmount,
+      isCreditPack: false,
+      isProxyPack: true,
+    };
+  }
   if (planId === 'proxy_unlock') {
     return {
       planId: 'proxy_unlock',
-      title: 'Proxy Unlock (Foreign IP)',
-      priceBdt: PROXY_UNLOCK_PRICE_BDT,
+      title: 'Proxy Data · 500 MB (Legacy)',
+      priceBdt: 90,
       banglaPrice: '৯০ টাকা',
       creditsAmount: 0,
+      proxyMbAmount: 500,
       isCreditPack: false,
+      isProxyPack: true,
     };
   }
   if (planId === 'credits_100') {
@@ -99,7 +165,9 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
       priceBdt: CREDIT_PACK_100.priceBdt,
       banglaPrice: CREDIT_PACK_100.banglaPrice,
       creditsAmount: CREDIT_PACK_100.creditsAmount,
+      proxyMbAmount: 0,
       isCreditPack: true,
+      isProxyPack: false,
     };
   }
   if (planId === 'credits_200') {
@@ -109,7 +177,9 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
       priceBdt: CREDIT_PACK_200.priceBdt,
       banglaPrice: CREDIT_PACK_200.banglaPrice,
       creditsAmount: CREDIT_PACK_200.creditsAmount,
+      proxyMbAmount: 0,
       isCreditPack: true,
+      isProxyPack: false,
     };
   }
   return {
@@ -118,7 +188,9 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
     priceBdt: MULTI5_PRICE_BDT,
     banglaPrice: '৫০ টাকা',
     creditsAmount: 0,
+    proxyMbAmount: 0,
     isCreditPack: false,
+    isProxyPack: false,
   };
 }
 

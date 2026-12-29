@@ -17,7 +17,14 @@ export type LinkStatus = 'pending' | 'approved' | 'rejected';
 
 export type PaymentMethod = 'bkash' | 'nagad';
 export type PaymentStatus = 'pending' | 'approved' | 'rejected';
-export type PaymentPlanId = 'multi_5' | 'proxy_unlock' | 'credits_100' | 'credits_200';
+export type PaymentPlanId =
+  | 'multi_5'
+  | 'proxy_unlock'
+  | 'proxy_200mb'
+  | 'proxy_500mb'
+  | 'proxy_800mb'
+  | 'credits_100'
+  | 'credits_200';
 
 export interface PaymentRequestRecord {
   id: string;
@@ -27,6 +34,7 @@ export interface PaymentRequestRecord {
   planId: PaymentPlanId;
   amountBdt: number;
   creditsAmount?: number;
+  proxyMbAmount?: number;
   paymentMethod: PaymentMethod;
   paymentNumber: string;
   senderNumber?: string;
@@ -153,9 +161,12 @@ export function isMulti5RenewalSoon(
 
 export interface ProxyEntitlementRecord {
   uid: string;
-  planId: 'proxy_unlock';
+  planId: 'proxy_unlock' | 'proxy_200mb' | 'proxy_500mb' | 'proxy_800mb';
   active: boolean;
   amountBdt: number;
+  totalBytesPurchased: number;
+  totalBytesUsed: number;
+  remainingBytes: number;
   sourceRequestId: string;
   transactionId: string;
   approvedBy: string;
@@ -165,18 +176,27 @@ export interface ProxyEntitlementRecord {
   updatedAtMs: number;
 }
 
-export const PROXY_UNLOCK_DAYS = 30;
+export const BYTES_PER_MB = 1024 * 1024;
+export const PROXY_UNLOCK_DAYS = 365;
 export const PROXY_UNLOCK_MS = PROXY_UNLOCK_DAYS * 24 * 60 * 60 * 1000;
-export const PROXY_UNLOCK_PRICE_BDT = 90;
+export const PROXY_UNLOCK_PRICE_BDT = 50;
+
+export function formatProxyDataSize(bytes: number): string {
+  const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
+  const mb = safe / BYTES_PER_MB;
+  if (mb >= 1024) {
+    return `${(mb / 1024).toFixed(2)} GB`;
+  }
+  return `${mb < 10 && mb > 0 ? mb.toFixed(1) : Math.round(mb)} MB`;
+}
 
 export function isProxyEntitlementLive(
   entitlement: ProxyEntitlementRecord | null | undefined,
-  nowMs: number = Date.now()
+  _nowMs: number = Date.now()
 ): boolean {
   if (!entitlement) return false;
   if (!entitlement.active) return false;
-  if (typeof entitlement.expiresAtMs !== 'number') return false;
-  return entitlement.expiresAtMs > nowMs;
+  return (entitlement.remainingBytes ?? 0) > 0;
 }
 
 export function getProxyDaysLeft(
@@ -184,7 +204,7 @@ export function getProxyDaysLeft(
   nowMs: number = Date.now()
 ): number | null {
   if (!isProxyEntitlementLive(entitlement, nowMs)) return null;
-  const remainingMs = entitlement!.expiresAtMs - nowMs;
+  const remainingMs = Math.max(0, entitlement!.expiresAtMs - nowMs);
   return Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
 }
 

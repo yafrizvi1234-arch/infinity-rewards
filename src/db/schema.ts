@@ -215,16 +215,19 @@ export const multiEntitlements = pgTable('multi_entitlements', {
 
 export const proxyEntitlements = pgTable('proxy_entitlements', {
   uid: text('uid').primaryKey(),
-  planId: text('plan_id').notNull().default('proxy_unlock'),
+  planId: text('plan_id').notNull().default('proxy_200mb'),
   active: boolean('active').notNull().default(true),
-  amountBdt: integer('amount_bdt').notNull().default(90),
+  amountBdt: integer('amount_bdt').notNull().default(50),
+  totalBytesPurchased: bigint('total_bytes_purchased', { mode: 'number' }).notNull().default(0),
+  totalBytesUsed: bigint('total_bytes_used', { mode: 'number' }).notNull().default(0),
+  remainingBytes: bigint('remaining_bytes', { mode: 'number' }).notNull().default(0),
   sourceRequestId: text('source_request_id').notNull(),
   transactionId: text('transaction_id').notNull(),
   approvedBy: text('approved_by').notNull(),
   approvedByEmail: text('approved_by_email').notNull(),
   activatedAt: timestamp('activated_at', { withTimezone: true }).defaultNow().notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true })
-    .default(sql`NOW() + INTERVAL '30 days'`)
+    .default(sql`NOW() + INTERVAL '365 days'`)
     .notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

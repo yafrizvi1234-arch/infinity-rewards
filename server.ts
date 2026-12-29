@@ -894,7 +894,8 @@ async function triggerPythonWorkerVisit(
 async function triggerObscuraBrowserVisit(
   targetUrl: string,
   requestedCountry?: unknown,
-  deviceProfile: DeviceProfileOption = 'mixed'
+  deviceProfile: DeviceProfileOption = 'mixed',
+  ownerUid?: string | null
 ): Promise<Record<string, unknown>> {
   if (!/^https?:\/\//i.test(targetUrl)) {
     return {
@@ -908,6 +909,23 @@ async function triggerObscuraBrowserVisit(
 
   try {
     const result = await visitWithFreshIdentity(targetUrl, countryCode, deviceProfile);
+    const rawBytes =
+      typeof result.bytesUsed === 'number' && result.bytesUsed > 0 ? result.bytesUsed : 0;
+    // Apply 25% TLS/header/geo-lookup safety buffer so billed MB aligns with Rainproxy usage
+    const billedBytes =
+      result.status === 'success'
+        ? Math.max(512 * 1024, Math.round(rawBytes * 1.25))
+        : rawBytes > 0
+          ? Math.round(rawBytes * 1.25)
+          : 0;
+    let remainingBytesAfter: number | null = null;
+    if (ownerUid && billedBytes > 0) {
+      const deducted = await repo.deductProxyBytesForOwner(ownerUid, billedBytes);
+      if (deducted) {
+        remainingBytesAfter = Number(deducted.remainingBytes ?? 0);
+      }
+    }
+
     let finalHost = '';
     if (result.finalUrl) {
       try {
@@ -917,7 +935,7 @@ async function triggerObscuraBrowserVisit(
       }
     }
     console.log(
-      `[visit] status=${result.status} engine=${result.engineUsed} req=${countryCode} exit=${result.exitCountry || 'UNKNOWN'} ip=${result.exitIp || 'none'} http=${result.httpStatus} ms=${result.latencyMs}${finalHost ? ` host=${finalHost}` : ''}${result.error ? ` err=${result.error.slice(0, 120)}` : ''}`
+      `[visit] status=${result.status} engine=${result.engineUsed} req=${countryCode} exit=${result.exitCountry || 'UNKNOWN'} ip=${result.exitIp || 'none'} http=${result.httpStatus} ms=${result.latencyMs} mb=${(billedBytes / (1024 * 1024)).toFixed(2)}${remainingBytesAfter !== null ? ` remMb=${(remainingBytesAfter / (1024 * 1024)).toFixed(1)}` : ''}${finalHost ? ` host=${finalHost}` : ''}${result.error ? ` err=${result.error.slice(0, 120)}` : ''}`
     );
     return {
       ok: result.status === 'success',
@@ -926,6 +944,7 @@ async function triggerObscuraBrowserVisit(
       httpStatus: result.httpStatus,
       countryRequested: countryCode,
       latencyMs: result.latencyMs,
+      bytesUsed: billedBytes,
       exitIp: result.exitIp,
       exitCountry: result.exitCountry,
       exitCity: result.exitCity,
@@ -955,7 +974,8 @@ async function triggerObscuraBrowserVisit(
 async function triggerVisit(
   targetUrl: string,
   requestedCountry?: unknown,
-  deviceProfile: DeviceProfileOption = 'mixed'
+  deviceProfile: DeviceProfileOption = 'mixed',
+  ownerUid?: string | null
 ): Promise<Record<string, unknown>> {
   if (VISIT_ENGINE === 'python') {
     return triggerPythonWorkerVisit(targetUrl, requestedCountry);
@@ -964,13 +984,14 @@ async function triggerVisit(
     const browserResult = await triggerObscuraBrowserVisit(
       targetUrl,
       requestedCountry,
-      deviceProfile
+      deviceProfile,
+      ownerUid
     );
     if (browserResult.ok) return browserResult;
     const pyResult = await triggerPythonWorkerVisit(targetUrl, requestedCountry);
     return { ...pyResult, fallbackFrom: 'obscura' };
   }
-  return triggerObscuraBrowserVisit(targetUrl, requestedCountry, deviceProfile);
+  return triggerObscuraBrowserVisit(targetUrl, requestedCountry, deviceProfile, ownerUid);
 }
 
 async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
@@ -982,7 +1003,7 @@ async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
     const ownerProxyUnlocked = await repo.isUserProxyUnlocked(ownerUid);
     if (!ownerProxyUnlocked) {
       console.log(
-        `[visit] Skipped proxy dispatch for ${claimed.length} released impression(s) — owner=${ownerUid.slice(0, 8)} has no active Proxy Unlock (BD direct mode).`
+        `[visit] Skipped proxy dispatch for ${claimed.length} released impression(s) — owner=${ownerUid.slice(0, 8)} has 0 MB Proxy Data (BD direct mode).`
       );
       return { releasedCount: claimed.length, remainingCredits };
     }
@@ -992,7 +1013,7 @@ async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
         const effectiveCountry = pickVisitCountry(current.country);
         enqueueWorkerVisitInBackground(
           `released:${effectiveCountry}`,
-          () => triggerVisit(current.targetUrl, effectiveCountry)
+          () => triggerVisit(current.targetUrl, effectiveCountry, 'mixed', ownerUid)
         );
       }
     }
@@ -1515,7 +1536,7 @@ export function createApp() {
           // even when the visitor themselves has NOT unlocked Proxy.
           const queuedInfo = enqueueWorkerVisitInBackground(
             `visit-open:${effectiveCountry}`,
-            () => triggerVisit(safeTargetUrl, effectiveCountry, deviceProfile)
+            () => triggerVisit(safeTargetUrl, effectiveCountry, deviceProfile, result.ownerUid)
           );
           proxyVisit = {
             ok: queuedInfo.queued,
@@ -2219,19 +2240,34 @@ async function ensureProxyEntitlementsSchema(): Promise<void> {
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS proxy_entitlements (
         uid TEXT PRIMARY KEY,
-        plan_id TEXT NOT NULL DEFAULT 'proxy_unlock',
+        plan_id TEXT NOT NULL DEFAULT 'proxy_200mb',
         active BOOLEAN NOT NULL DEFAULT TRUE,
-        amount_bdt INTEGER NOT NULL DEFAULT 90,
+        amount_bdt INTEGER NOT NULL DEFAULT 50,
+        total_bytes_purchased BIGINT NOT NULL DEFAULT 0,
+        total_bytes_used BIGINT NOT NULL DEFAULT 0,
+        remaining_bytes BIGINT NOT NULL DEFAULT 0,
         source_request_id TEXT NOT NULL,
         transaction_id TEXT NOT NULL,
         approved_by TEXT NOT NULL,
         approved_by_email TEXT NOT NULL,
         activated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '30 days'),
+        expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '365 days'),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
-    console.log('[schema] proxy_entitlements migration completed.');
+    await db.execute(sql`
+      ALTER TABLE proxy_entitlements
+      ADD COLUMN IF NOT EXISTS total_bytes_purchased BIGINT NOT NULL DEFAULT 0
+    `);
+    await db.execute(sql`
+      ALTER TABLE proxy_entitlements
+      ADD COLUMN IF NOT EXISTS total_bytes_used BIGINT NOT NULL DEFAULT 0
+    `);
+    await db.execute(sql`
+      ALTER TABLE proxy_entitlements
+      ADD COLUMN IF NOT EXISTS remaining_bytes BIGINT NOT NULL DEFAULT 0
+    `);
+    console.log('[schema] proxy_entitlements MB balance migration completed.');
   } catch (err) {
     console.error('[schema] Failed to ensure proxy_entitlements schema:', err);
   }

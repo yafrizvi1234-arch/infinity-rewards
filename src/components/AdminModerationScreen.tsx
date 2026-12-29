@@ -1020,15 +1020,25 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
 
                 const isCreditReq =
                   req.planId === 'credits_100' || req.planId === 'credits_200';
-                const isProxyReq = req.planId === 'proxy_unlock';
+                const isProxyReq =
+                  req.planId === 'proxy_200mb' ||
+                  req.planId === 'proxy_500mb' ||
+                  req.planId === 'proxy_800mb' ||
+                  req.planId === 'proxy_unlock';
                 const planLabel =
                   req.planId === 'credits_100'
                     ? '100 Credits'
                     : req.planId === 'credits_200'
                       ? '200 Credits'
-                      : isProxyReq
-                        ? 'Proxy Unlock'
-                        : 'Multi 5';
+                      : req.planId === 'proxy_200mb'
+                        ? '200 MB Proxy'
+                        : req.planId === 'proxy_500mb'
+                          ? '500 MB Proxy'
+                          : req.planId === 'proxy_800mb'
+                            ? '800 MB Proxy'
+                            : req.planId === 'proxy_unlock'
+                              ? 'Proxy Data'
+                              : 'Multi 5';
 
                 return (
                   <div
@@ -1151,7 +1161,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                                   : isCreditReq
                                     ? `Approve & Add ${planLabel}`
                                     : isProxyReq
-                                      ? 'Approve & Unlock Proxy (30d)'
+                                      ? `Approve & Add ${planLabel}`
                                       : 'Approve & Activate Multi (5)'}
                               </span>
                             </button>
@@ -1213,7 +1223,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                                 >
                                   <XCircle className="h-3.5 w-3.5" />
                                   <span>
-                                    {isProxyReq ? 'Revoke Proxy Unlock' : 'Revoke Multi (5)'}
+                                    {isProxyReq ? 'Revoke Proxy Data' : 'Revoke Multi (5)'}
                                   </span>
                                 </button>
                               )}

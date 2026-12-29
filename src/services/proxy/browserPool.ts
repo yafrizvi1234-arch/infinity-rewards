@@ -666,6 +666,7 @@ export interface BrowserVisitResult {
   finalUrl: string;
   deviceLabel: string;
   userAgent: string;
+  bytesUsed?: number;
   error?: string;
 }
 
@@ -1015,6 +1016,21 @@ async function runChromiumVisit(
     });
 
     const executeVisit = async (): Promise<BrowserVisitResult> => {
+      let totalEncodedBytes = 0;
+      const attachByteTracker = async (p: Page) => {
+        try {
+          const client = await p.createCDPSession();
+          await client.send('Network.enable');
+          client.on('Network.loadingFinished', (evt: { encodedDataLength?: number }) => {
+            if (typeof evt.encodedDataLength === 'number' && evt.encodedDataLength > 0) {
+              totalEncodedBytes += evt.encodedDataLength;
+            }
+          });
+        } catch {
+          // ignore CDP session errors on short-lived/closed tabs
+        }
+      };
+
       // Ensure ad popunders/popups authenticate cleanly, match timezone, & don't accumulate extra tabs beyond 1 popup.
       onTargetCreated = async (target: Target) => {
         if (target.type() !== 'page') return;
@@ -1032,6 +1048,7 @@ async function runChromiumVisit(
               .catch(() => {});
           }
           await popupPage.emulateTimezone(timezone).catch(() => {});
+          await attachByteTracker(popupPage);
         } catch {
           // ignore popup lifecycle noise
         }
@@ -1040,6 +1057,7 @@ async function runChromiumVisit(
 
       const page = await browser!.newPage();
       await applyPageFingerprint(page, fp, languages, timezone, proxyCfg);
+      await attachByteTracker(page);
 
       // Mandatory in-browser non-BD exit verification BEFORE touching targetUrl
       const inBrowserExit = await verifyInBrowserExit(page, allowedCountries, 14_000);
@@ -1132,6 +1150,7 @@ async function runChromiumVisit(
         finalUrl,
         deviceLabel: fp.label,
         userAgent: fp.userAgent,
+        bytesUsed: Math.round(totalEncodedBytes),
       };
     };
 

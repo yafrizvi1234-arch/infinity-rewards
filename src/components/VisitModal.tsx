@@ -19,13 +19,12 @@ import {
   MULTI5_SUBSCRIPTION_DAYS,
   MULTI5_TRIAL_DAYS,
   PAYMENT_CHANNELS,
-  PROXY_UNLOCK_DAYS,
-  PROXY_UNLOCK_PRICE_BDT,
+  PROXY_DATA_PACKS,
+  formatProxyDataSize,
   getMulti5DaysLeft,
   getPaymentPlanMeta,
-  getProxyDaysLeft,
   isMulti5EntitlementLive,
-  isProxyEntitlementLive,
+  isProxyPlanId,
   normalizeAndValidateTransactionId,
 } from '../services/paymentService';
 import { isSupportedImageFile } from '../services/storageService';
@@ -141,13 +140,13 @@ export const VisitModal: React.FC<VisitModalProps> = ({
   }, [screenshotPreviewUrl]);
 
   const isCreditCheckout = selectedPlanId === 'credits_100' || selectedPlanId === 'credits_200';
-  const isProxyCheckout = selectedPlanId === 'proxy_unlock';
+  const isProxyCheckout = isProxyPlanId(selectedPlanId);
   const planMeta = getPaymentPlanMeta(selectedPlanId);
   const relevantPaymentRequests = myPaymentRequests.filter((r) =>
     isCreditCheckout
       ? r.planId === 'credits_100' || r.planId === 'credits_200'
       : isProxyCheckout
-        ? r.planId === 'proxy_unlock'
+        ? isProxyPlanId(r.planId)
         : r.planId === 'multi_5'
   );
   const latestPaymentRequest = relevantPaymentRequests[0] ?? null;
@@ -165,17 +164,10 @@ export const VisitModal: React.FC<VisitModalProps> = ({
       typeof multiEntitlement.expiresAtMs === 'number' &&
       multiEntitlement.expiresAtMs <= Date.now()
   );
-  const isProxyLive = isProxyEntitlementLive(proxyEntitlement);
-  const proxyDaysLeft = getProxyDaysLeft(proxyEntitlement);
-  const isProxyExpired = Boolean(
-    proxyEntitlement &&
-      typeof proxyEntitlement.expiresAtMs === 'number' &&
-      proxyEntitlement.expiresAtMs <= Date.now()
-  );
+  const proxyRemainingBytes = Math.max(0, proxyEntitlement?.remainingBytes ?? 0);
   const daysLeft = getMulti5DaysLeft(multiEntitlement);
   const showActiveMultiState = !isCreditCheckout && !isProxyCheckout && isMultiActive && !showRenewForm;
-  const showActiveProxyState = isProxyCheckout && isProxyLive && !showRenewForm;
-  const showActiveSubscriptionState = showActiveMultiState || showActiveProxyState;
+  const showActiveSubscriptionState = showActiveMultiState;
   const selectedChannel = PAYMENT_CHANNELS[paymentMethod];
   const activePaymentNumber =
     paymentMethod === 'nagad' ? paymentConfig.nagadNumber : paymentConfig.bkashNumber;
@@ -314,51 +306,45 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                     {isCreditCheckout
                       ? 'Buy Visit Credits'
                       : isProxyCheckout
-                        ? 'Proxy Unlock'
+                        ? 'Buy Proxy Data'
                         : 'Multi Visit (5)'}
                   </h3>
                   <span
                     className={`rounded border px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${
-                      showActiveSubscriptionState
+                      showActiveSubscriptionState || (isProxyCheckout && proxyRemainingBytes > 0)
                         ? 'border-[#00FF87]/50 bg-[#00FF87]/15 text-[#00FF87]'
                         : 'border-[#FF2E93]/50 bg-[#FF2E93]/15 text-[#FF9AD0]'
                     }`}
                   >
-                    {showActiveProxyState
-                      ? `ACTIVE · ${proxyDaysLeft ?? 0}d`
-                      : showActiveMultiState
-                        ? isTrialActive
-                          ? `TRIAL · ${daysLeft ?? 0}d`
-                          : 'ACTIVE'
-                        : isCreditCheckout
-                          ? `${visitCredits} CR`
-                          : isProxyCheckout
-                            ? `${PROXY_UNLOCK_PRICE_BDT} BDT`
-                            : isTrialEligible
-                              ? `${MULTI5_TRIAL_DAYS}D FREE`
-                              : `${MULTI5_PRICE_BDT} BDT`}
+                    {showActiveMultiState
+                      ? isTrialActive
+                        ? `TRIAL · ${daysLeft ?? 0}d`
+                        : 'ACTIVE'
+                      : isCreditCheckout
+                        ? `${visitCredits} CR`
+                        : isProxyCheckout
+                          ? formatProxyDataSize(proxyRemainingBytes)
+                          : isTrialEligible
+                            ? `${MULTI5_TRIAL_DAYS}D FREE`
+                            : `${MULTI5_PRICE_BDT} BDT`}
                   </span>
                 </div>
                 <p className="text-xs text-slate-300">
-                  {showActiveProxyState
-                    ? proxyDaysLeft !== null
-                      ? `Foreign IP visits active · ${proxyDaysLeft}d left`
-                      : 'Foreign IP visits active'
-                    : showActiveMultiState
-                      ? isTrialActive
-                        ? `Free trial · ${daysLeft ?? 0}d left · then ৳${MULTI5_PRICE_BDT}/${MULTI5_SUBSCRIPTION_DAYS}d`
-                        : daysLeft !== null
-                          ? `Active · ${daysLeft}d left`
-                          : 'Active'
-                      : pendingRequest
-                        ? 'Pending approval'
-                        : isCreditCheckout
-                          ? `${visitCredits} CR balance`
-                          : isProxyCheckout
-                            ? `৳${PROXY_UNLOCK_PRICE_BDT} · ${PROXY_UNLOCK_DAYS} Days`
-                            : isTrialEligible
-                              ? `${MULTI5_TRIAL_DAYS}-Day Free Trial · then ৳${MULTI5_PRICE_BDT}/${MULTI5_SUBSCRIPTION_DAYS}d`
-                              : `৳${MULTI5_PRICE_BDT} · ${MULTI5_SUBSCRIPTION_DAYS} Days`}
+                  {showActiveMultiState
+                    ? isTrialActive
+                      ? `Free trial · ${daysLeft ?? 0}d left · then ৳${MULTI5_PRICE_BDT}/${MULTI5_SUBSCRIPTION_DAYS}d`
+                      : daysLeft !== null
+                        ? `Active · ${daysLeft}d left`
+                        : 'Active'
+                    : pendingRequest
+                      ? 'Pending approval'
+                      : isCreditCheckout
+                        ? `${visitCredits} CR balance`
+                        : isProxyCheckout
+                          ? `Balance: ${formatProxyDataSize(proxyRemainingBytes)} · Foreign IP visits`
+                          : isTrialEligible
+                            ? `${MULTI5_TRIAL_DAYS}-Day Free Trial · then ৳${MULTI5_PRICE_BDT}/${MULTI5_SUBSCRIPTION_DAYS}d`
+                            : `৳${MULTI5_PRICE_BDT} · ${MULTI5_SUBSCRIPTION_DAYS} Days`}
                 </p>
               </div>
             </div>
@@ -445,54 +431,6 @@ export const VisitModal: React.FC<VisitModalProps> = ({
             </div>
           )}
 
-          {/* STATE 1B: Proxy Unlock Already Approved & Active */}
-          {showActiveProxyState && proxyEntitlement && (
-            <div className="mt-5 space-y-4">
-              <div className="neon-card-green rounded-2xl p-4">
-                <div className="flex items-center gap-2 text-sm font-semibold text-[#00FF87]">
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>Proxy Unlock Active on Your Account</span>
-                </div>
-                <p className="mt-1 text-xs text-slate-300">
-                  আপনার অ্যাড/লিংকে সবসময় বিদেশি (Non-BD) IP থেকে ভিজিট যাবে—ফ্রি ইউজাররা দেখলেও।
-                </p>
-                <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3 text-xs">
-                  <div>
-                    <p className="text-slate-400">Verified TxID</p>
-                    <p className="font-mono-num mt-0.5 font-semibold text-white">
-                      {proxyEntitlement.transactionId}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-slate-400">Expires On</p>
-                    <p className="mt-0.5 font-medium text-slate-200">
-                      {formatPaymentTime(proxyEntitlement.expiresAtMs)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={onCloseProModal}
-                  className="neon-btn-primary flex min-h-[48px] w-full items-center justify-center rounded-xl px-4 py-2.5 text-sm font-bold"
-                >
-                  Done
-                </button>
-                {!pendingRequest && (
-                  <button
-                    type="button"
-                    onClick={() => setShowRenewForm(true)}
-                    className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-white/10"
-                  >
-                    {`Renew Proxy · ৳${PROXY_UNLOCK_PRICE_BDT} (+${PROXY_UNLOCK_DAYS} Days)`}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* STATE 2: Pending Payment Verification */}
           {!showActiveSubscriptionState && pendingRequest && (
             <div className="mt-5 space-y-4">
@@ -504,8 +442,8 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
                   {pendingRequest.planId === 'credits_100' || pendingRequest.planId === 'credits_200'
                     ? `আপনার ${pendingRequest.amountBdt} টাকা (${getPaymentPlanMeta(pendingRequest.planId).title}) পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার আইডিতে ${getPaymentPlanMeta(pendingRequest.planId).creditsAmount} ক্রেডিট যুক্ত হবে।`
-                    : pendingRequest.planId === 'proxy_unlock'
-                      ? `আপনার ${pendingRequest.amountBdt} টাকা (Proxy Unlock) পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার লিংকে বিদেশি IP ভিজিট চালু হবে।`
+                    : isProxyPlanId(pendingRequest.planId)
+                      ? `আপনার ${pendingRequest.amountBdt} টাকা (${getPaymentPlanMeta(pendingRequest.planId).proxyMbAmount} MB Proxy Data) পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার অ্যাকাউন্টে MB যোগ হবে।`
                       : 'আপনার ৫০ টাকা পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার অ্যাকাউন্টে Multi (5) স্বয়ংক্রিয়ভাবে Active হবে।'}
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3 text-xs">
@@ -591,12 +529,6 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 </div>
               )}
 
-              {isProxyCheckout && isProxyExpired && (
-                <div className="rounded-2xl border border-amber-400/35 bg-amber-950/25 p-3.5 text-xs text-amber-100">
-                  আপনার আগের Proxy Unlock মেয়াদ শেষ হয়ে গেছে। আবার বিদেশি IP ভিজিট চালু করতে ৳{PROXY_UNLOCK_PRICE_BDT} ({PROXY_UNLOCK_DAYS} দিন) পেমেন্ট করুন।
-                </div>
-              )}
-
               {latestPaymentRequest?.status === 'rejected' && (
                 <div className="rounded-2xl border border-rose-400/35 bg-rose-950/30 p-3.5 text-xs">
                   <p className="font-semibold text-rose-200">
@@ -642,6 +574,39 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 </div>
               )}
 
+              {/* Proxy Data Pack Switcher */}
+              {isProxyCheckout && (
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-slate-200">
+                    Select Proxy Data Package
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {PROXY_DATA_PACKS.map((pack) => {
+                      const active = selectedPlanId === pack.planId;
+                      return (
+                        <button
+                          key={pack.planId}
+                          type="button"
+                          onClick={() => setSelectedPlanId(pack.planId)}
+                          className={`rounded-xl border px-2.5 py-2.5 text-left transition-all ${
+                            active
+                              ? 'border-[#00FF87]/65 bg-[#00FF87]/15 text-white shadow-[0_0_16px_-4px_rgba(0,255,135,0.45)]'
+                              : 'border-white/12 bg-[#070B20]/75 text-slate-300 hover:border-white/25'
+                          }`}
+                        >
+                          <p className="font-mono-num text-xs font-extrabold text-[#00FF87]">
+                            {pack.mbAmount} MB
+                          </p>
+                          <p className="text-[11px] font-semibold text-slate-200">
+                            ৳{pack.priceBdt}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Plan Summary */}
               <div className="neon-card-purple flex items-center justify-between rounded-2xl px-4 py-3">
                 <div>
@@ -650,7 +615,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                     {isCreditCheckout
                       ? `${planMeta.creditsAmount} visits`
                       : isProxyCheckout
-                        ? 'Foreign IP visits on your links (even from free visitors)'
+                        ? 'Foreign IP visits until MB runs out'
                         : '5 links at once'}
                   </p>
                 </div>
@@ -663,7 +628,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                     {isCreditCheckout
                       ? `${planMeta.creditsAmount} Credits`
                       : isProxyCheckout
-                        ? `${PROXY_UNLOCK_DAYS} Days`
+                        ? `${planMeta.proxyMbAmount} MB`
                         : `${MULTI5_SUBSCRIPTION_DAYS} Days`}
                   </p>
                 </div>

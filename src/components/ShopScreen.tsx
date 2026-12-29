@@ -4,10 +4,11 @@ import { SHOP_ITEMS } from '../data/demoData';
 import {
   CREDIT_PACK_100,
   CREDIT_PACK_200,
-  PROXY_UNLOCK_DAYS,
-  PROXY_UNLOCK_PRICE_BDT,
+  PROXY_DATA_PACKS,
+  ProxyDataPlanId,
+  formatProxyDataSize,
 } from '../services/paymentService';
-import { ShopRewardItem, UserProfileData } from '../types';
+import { ProxyEntitlementRecord, ShopRewardItem, UserProfileData } from '../types';
 
 interface ShopScreenProps {
   demoPoints: number;
@@ -21,12 +22,12 @@ interface ShopScreenProps {
   hasPendingMultiPayment: boolean;
   hasPendingCreditPayment?: boolean;
   isProxyUnlockActive?: boolean;
-  proxyUnlockDaysLeft?: number | null;
+  proxyEntitlement?: ProxyEntitlementRecord | null;
   hasPendingProxyPayment?: boolean;
   onUnlockShopItem: (item: ShopRewardItem) => Promise<void> | void;
   onApplyAccent: (accent: UserProfileData['activeAccent']) => Promise<void> | void;
   onOpenProLocked: () => void;
-  onOpenProxyUnlock?: () => void;
+  onOpenProxyUnlock?: (planId: ProxyDataPlanId) => void;
   onOpenBuyCredits?: (planId: 'credits_100' | 'credits_200') => void;
 }
 
@@ -44,7 +45,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
   hasPendingMultiPayment,
   hasPendingCreditPayment = false,
   isProxyUnlockActive = false,
-  proxyUnlockDaysLeft = null,
+  proxyEntitlement = null,
   hasPendingProxyPayment = false,
   onUnlockShopItem,
   onApplyAccent,
@@ -179,70 +180,106 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         </div>
       )}
 
-      {/* TAB: Proxy Unlock (৳90 / 30 Days) */}
-      {activeTab === 'proxy' && onOpenProxyUnlock && (
-        <div className="space-y-3">
-          <div className="neon-card-cyan rounded-3xl p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[#00F5FF]/45 bg-[#00F5FF]/15 text-[#00F5FF]">
-                <Globe className="h-5 w-5" />
+      {/* TAB: Proxy Data Packs (৳50 / ৳100 / ৳150) */}
+      {activeTab === 'proxy' && onOpenProxyUnlock && (() => {
+        const remainingBytes = Math.max(0, proxyEntitlement?.remainingBytes ?? 0);
+        const totalPurchased = Math.max(0, proxyEntitlement?.totalBytesPurchased ?? 0);
+        const totalUsed = Math.max(0, proxyEntitlement?.totalBytesUsed ?? 0);
+        const pct = totalPurchased > 0 ? Math.min(100, Math.round((remainingBytes / totalPurchased) * 100)) : 0;
+
+        return (
+          <div className="space-y-4">
+            <div className="neon-card-cyan rounded-3xl p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[#00F5FF]/45 bg-[#00F5FF]/15 text-[#00F5FF]">
+                    <Globe className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                      Proxy Data Balance
+                    </p>
+                    <p className="font-mono-num text-xl font-extrabold text-[#00FF87]">
+                      {formatProxyDataSize(remainingBytes)}
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                    isProxyUnlockActive
+                      ? 'border-[#00FF87]/45 bg-[#00FF87]/15 text-[#00FF87]'
+                      : 'border-white/15 bg-white/5 text-slate-300'
+                  }`}
+                >
+                  {isProxyUnlockActive ? 'Foreign IP Active' : '0 MB · BD Direct Mode'}
+                </span>
               </div>
-              <span className="font-mono-num text-xs font-bold text-[#00FF87]">
-                {isProxyUnlockActive
-                  ? proxyUnlockDaysLeft !== null
-                    ? `Active (${proxyUnlockDaysLeft}d left)`
-                    : 'Active'
-                  : `৳${PROXY_UNLOCK_PRICE_BDT} / ${PROXY_UNLOCK_DAYS} Days`}
-              </span>
+
+              {totalPurchased > 0 && (
+                <div className="space-y-1.5">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#00F5FF] to-[#00FF87] transition-all"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <span>Used: {formatProxyDataSize(totalUsed)}</span>
+                    <span>Total Bought: {formatProxyDataSize(totalPurchased)}</span>
+                  </div>
+                </div>
+              )}
+
+              <p className="text-xs leading-relaxed text-slate-300">
+                ব্যালেন্স থাকলে আপনার লিংকে ফ্রি ইউজার ভিজিট করলেও বিদেশি (Non-BD) IP দিয়ে ইমপ্রেশন যাবে। ব্যালেন্স 0 MB হলেই অটোমেটিক BD ডিরেক্ট মোডে চলে যাবে।
+              </p>
             </div>
 
-            <h2 className="font-display mt-3 text-base font-bold text-white">
-              Proxy Unlock · Foreign IP Visits
-            </h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-              আপনার অ্যাকাউন্টে Proxy Unlock চালু থাকলে আপনার অ্যাড/লিংকে সবসময় বিদেশি (Non-BD) IP থেকে ভিজিট যাবে—ফ্রি ইউজার আপনার অ্যাড দেখলেও!
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Unlock না করলে আপনার লিংকে ভিজিট সরাসরি বাংলাদেশ (BD) IP থেকে যাবে।
-            </p>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {PROXY_DATA_PACKS.map((pack) => (
+                <div
+                  key={pack.planId}
+                  className="neon-prism-panel flex flex-col justify-between rounded-3xl p-5"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[#00F5FF]/45 bg-[#00F5FF]/15 text-[#00F5FF]">
+                        <Globe className="h-5 w-5" />
+                      </div>
+                      <span className="font-mono-num text-sm font-extrabold text-[#00FF87]">
+                        ৳{pack.priceBdt}
+                      </span>
+                    </div>
+                    <h2 className="font-display mt-3 text-base font-bold text-white">
+                      {pack.mbAmount} MB Proxy Data
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-400">{pack.subtitle}</p>
+                  </div>
 
-            <div className="mt-4">
-              <button
-                type="button"
-                onClick={onOpenProxyUnlock}
-                className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
-                  isProxyUnlockActive
-                    ? 'border border-[#00FF87]/55 bg-[#00FF87]/15 text-[#00FF87] hover:bg-[#00FF87]/25'
-                    : hasPendingProxyPayment
-                      ? 'border border-[#FFB800]/50 bg-[#FFB800]/15 text-[#FFD166] hover:bg-[#FFB800]/25'
-                      : 'neon-btn-emerald'
-                }`}
-              >
-                {isProxyUnlockActive ? (
-                  <>
-                    <Check className="h-3.5 w-3.5" />
-                    <span>
-                      {proxyUnlockDaysLeft !== null
-                        ? `Proxy Active (${proxyUnlockDaysLeft}d left) · View / Renew`
-                        : 'Proxy Active · View Plan'}
-                    </span>
-                  </>
-                ) : hasPendingProxyPayment ? (
-                  <>
-                    <Lock className="h-3.5 w-3.5" />
-                    <span>Payment Pending Verification</span>
-                  </>
-                ) : (
-                  <>
-                    <Globe className="h-3.5 w-3.5" />
-                    <span>Unlock Proxy — ৳{PROXY_UNLOCK_PRICE_BDT} / {PROXY_UNLOCK_DAYS} Days</span>
-                  </>
-                )}
-              </button>
+                  <div className="mt-4">
+                    <button
+                      type="button"
+                      onClick={() => onOpenProxyUnlock(pack.planId)}
+                      className={`flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
+                        hasPendingProxyPayment
+                          ? 'border border-[#FFB800]/50 bg-[#FFB800]/15 text-[#FFD166]'
+                          : 'neon-btn-emerald'
+                      }`}
+                    >
+                      <Globe className="h-3.5 w-3.5" />
+                      <span>
+                        {hasPendingProxyPayment
+                          ? 'Payment Pending'
+                          : `Buy ${pack.mbAmount} MB — ৳${pack.priceBdt}`}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* TAB: Multi (5) / Themes */}
       {visibleItems.length > 0 && (
