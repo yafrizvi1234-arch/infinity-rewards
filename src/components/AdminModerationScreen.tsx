@@ -1021,6 +1021,9 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                 const isCreditReq =
                   req.planId === 'credits_100' || req.planId === 'credits_200';
                 const isProxyReq =
+                  req.planId === 'proxy_100pts' ||
+                  req.planId === 'proxy_250pts' ||
+                  req.planId === 'proxy_400pts' ||
                   req.planId === 'proxy_200mb' ||
                   req.planId === 'proxy_500mb' ||
                   req.planId === 'proxy_800mb' ||
@@ -1030,14 +1033,14 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                     ? '100 Credits'
                     : req.planId === 'credits_200'
                       ? '200 Credits'
-                      : req.planId === 'proxy_200mb'
-                        ? '200 MB Proxy'
-                        : req.planId === 'proxy_500mb'
-                          ? '500 MB Proxy'
-                          : req.planId === 'proxy_800mb'
-                            ? '800 MB Proxy'
+                      : req.planId === 'proxy_100pts' || req.planId === 'proxy_200mb'
+                        ? '100 Proxy PTS'
+                        : req.planId === 'proxy_250pts' || req.planId === 'proxy_500mb'
+                          ? '250 Proxy PTS'
+                          : req.planId === 'proxy_400pts' || req.planId === 'proxy_800mb'
+                            ? '400 Proxy PTS'
                             : req.planId === 'proxy_unlock'
-                              ? 'Proxy Data'
+                              ? 'Proxy Points'
                               : 'Multi 5';
 
                 return (
@@ -1223,7 +1226,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                                 >
                                   <XCircle className="h-3.5 w-3.5" />
                                   <span>
-                                    {isProxyReq ? 'Revoke Proxy Data' : 'Revoke Multi (5)'}
+                                    {isProxyReq ? 'Revoke Proxy Points' : 'Revoke Multi (5)'}
                                   </span>
                                 </button>
                               )}

@@ -215,9 +215,12 @@ export const multiEntitlements = pgTable('multi_entitlements', {
 
 export const proxyEntitlements = pgTable('proxy_entitlements', {
   uid: text('uid').primaryKey(),
-  planId: text('plan_id').notNull().default('proxy_200mb'),
+  planId: text('plan_id').notNull().default('proxy_100pts'),
   active: boolean('active').notNull().default(true),
   amountBdt: integer('amount_bdt').notNull().default(50),
+  totalPointsPurchased: integer('total_points_purchased').notNull().default(0),
+  totalPointsUsed: integer('total_points_used').notNull().default(0),
+  remainingPoints: integer('remaining_points').notNull().default(0),
   totalBytesPurchased: bigint('total_bytes_purchased', { mode: 'number' }).notNull().default(0),
   totalBytesUsed: bigint('total_bytes_used', { mode: 'number' }).notNull().default(0),
   remainingBytes: bigint('remaining_bytes', { mode: 'number' }).notNull().default(0),

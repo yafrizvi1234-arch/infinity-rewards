@@ -20,6 +20,9 @@ export type PaymentStatus = 'pending' | 'approved' | 'rejected';
 export type PaymentPlanId =
   | 'multi_5'
   | 'proxy_unlock'
+  | 'proxy_100pts'
+  | 'proxy_250pts'
+  | 'proxy_400pts'
   | 'proxy_200mb'
   | 'proxy_500mb'
   | 'proxy_800mb'
@@ -34,6 +37,7 @@ export interface PaymentRequestRecord {
   planId: PaymentPlanId;
   amountBdt: number;
   creditsAmount?: number;
+  proxyPointsAmount?: number;
   proxyMbAmount?: number;
   paymentMethod: PaymentMethod;
   paymentNumber: string;
@@ -161,12 +165,22 @@ export function isMulti5RenewalSoon(
 
 export interface ProxyEntitlementRecord {
   uid: string;
-  planId: 'proxy_unlock' | 'proxy_200mb' | 'proxy_500mb' | 'proxy_800mb';
+  planId:
+    | 'proxy_unlock'
+    | 'proxy_100pts'
+    | 'proxy_250pts'
+    | 'proxy_400pts'
+    | 'proxy_200mb'
+    | 'proxy_500mb'
+    | 'proxy_800mb';
   active: boolean;
   amountBdt: number;
-  totalBytesPurchased: number;
-  totalBytesUsed: number;
-  remainingBytes: number;
+  totalPointsPurchased: number;
+  totalPointsUsed: number;
+  remainingPoints: number;
+  totalBytesPurchased?: number;
+  totalBytesUsed?: number;
+  remainingBytes?: number;
   sourceRequestId: string;
   transactionId: string;
   approvedBy: string;
@@ -180,6 +194,11 @@ export const BYTES_PER_MB = 1024 * 1024;
 export const PROXY_UNLOCK_DAYS = 365;
 export const PROXY_UNLOCK_MS = PROXY_UNLOCK_DAYS * 24 * 60 * 60 * 1000;
 export const PROXY_UNLOCK_PRICE_BDT = 50;
+
+export function formatProxyPoints(points: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(points) ? points : 0));
+  return `${safe.toLocaleString()} PTS`;
+}
 
 export function formatProxyDataSize(bytes: number): string {
   const safe = Math.max(0, Number.isFinite(bytes) ? bytes : 0);
@@ -196,7 +215,7 @@ export function isProxyEntitlementLive(
 ): boolean {
   if (!entitlement) return false;
   if (!entitlement.active) return false;
-  return (entitlement.remainingBytes ?? 0) > 0;
+  return (entitlement.remainingPoints ?? 0) > 0;
 }
 
 export function getProxyDaysLeft(

@@ -918,11 +918,14 @@ async function triggerObscuraBrowserVisit(
         : rawBytes > 0
           ? Math.round(rawBytes * 1.25)
           : 0;
-    let remainingBytesAfter: number | null = null;
-    if (ownerUid && billedBytes > 0) {
-      const deducted = await repo.deductProxyBytesForOwner(ownerUid, billedBytes);
-      if (deducted) {
-        remainingBytesAfter = Number(deducted.remainingBytes ?? 0);
+    let remainingPointsAfter: number | null = null;
+    if (ownerUid) {
+      const pointsToDeduct = result.status === 'success' ? 1 : 0;
+      if (pointsToDeduct > 0 || billedBytes > 0) {
+        const deducted = await repo.deductProxyPointsForOwner(ownerUid, pointsToDeduct, billedBytes);
+        if (deducted) {
+          remainingPointsAfter = Number(deducted.remainingPoints ?? 0);
+        }
       }
     }
 
@@ -935,7 +938,7 @@ async function triggerObscuraBrowserVisit(
       }
     }
     console.log(
-      `[visit] status=${result.status} engine=${result.engineUsed} req=${countryCode} exit=${result.exitCountry || 'UNKNOWN'} ip=${result.exitIp || 'none'} http=${result.httpStatus} ms=${result.latencyMs} mb=${(billedBytes / (1024 * 1024)).toFixed(2)}${remainingBytesAfter !== null ? ` remMb=${(remainingBytesAfter / (1024 * 1024)).toFixed(1)}` : ''}${finalHost ? ` host=${finalHost}` : ''}${result.error ? ` err=${result.error.slice(0, 120)}` : ''}`
+      `[visit] status=${result.status} engine=${result.engineUsed} req=${countryCode} exit=${result.exitCountry || 'UNKNOWN'} ip=${result.exitIp || 'none'} http=${result.httpStatus} ms=${result.latencyMs} mb=${(billedBytes / (1024 * 1024)).toFixed(2)}${remainingPointsAfter !== null ? ` remPts=${remainingPointsAfter}` : ''}${finalHost ? ` host=${finalHost}` : ''}${result.error ? ` err=${result.error.slice(0, 120)}` : ''}`
     );
     return {
       ok: result.status === 'success',
@@ -997,15 +1000,20 @@ async function triggerVisit(
 async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
   releasedCount: number;
   remainingCredits: number;
+  releasedDirectUrls: string[];
 }> {
   const { claimed, remainingCredits } = await repo.claimPendingImpressionsForOwner(ownerUid);
   if (claimed.length > 0) {
     const ownerProxyUnlocked = await repo.isUserProxyUnlocked(ownerUid);
     if (!ownerProxyUnlocked) {
+      const releasedDirectUrls = claimed
+        .map((c) => (typeof c?.targetUrl === 'string' ? c.targetUrl.trim() : ''))
+        .filter((u) => /^https?:\/\//i.test(u))
+        .slice(0, 5);
       console.log(
-        `[visit] Skipped proxy dispatch for ${claimed.length} released impression(s) — owner=${ownerUid.slice(0, 8)} has 0 MB Proxy Data (BD direct mode).`
+        `[visit] Released ${claimed.length} BD direct impression(s) to browser — owner=${ownerUid.slice(0, 8)} has 0 Proxy Points.`
       );
-      return { releasedCount: claimed.length, remainingCredits };
+      return { releasedCount: claimed.length, remainingCredits, releasedDirectUrls };
     }
     // Strictly sequential (concurrency = 1) with a 1s post-visit cooldown via shared queue
     for (const current of claimed) {
@@ -1018,7 +1026,7 @@ async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
       }
     }
   }
-  return { releasedCount: claimed.length, remainingCredits };
+  return { releasedCount: claimed.length, remainingCredits, releasedDirectUrls: [] };
 }
 
 export function createApp() {
@@ -1333,6 +1341,7 @@ export function createApp() {
         ...result,
         visitCredits: released.remainingCredits,
         releasedImpressionsCount: released.releasedCount,
+        releasedDirectUrls: released.releasedDirectUrls,
         proxyVisit: null,
       });
     } catch (error) {
@@ -2240,9 +2249,12 @@ async function ensureProxyEntitlementsSchema(): Promise<void> {
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS proxy_entitlements (
         uid TEXT PRIMARY KEY,
-        plan_id TEXT NOT NULL DEFAULT 'proxy_200mb',
+        plan_id TEXT NOT NULL DEFAULT 'proxy_100pts',
         active BOOLEAN NOT NULL DEFAULT TRUE,
         amount_bdt INTEGER NOT NULL DEFAULT 50,
+        total_points_purchased INTEGER NOT NULL DEFAULT 0,
+        total_points_used INTEGER NOT NULL DEFAULT 0,
+        remaining_points INTEGER NOT NULL DEFAULT 0,
         total_bytes_purchased BIGINT NOT NULL DEFAULT 0,
         total_bytes_used BIGINT NOT NULL DEFAULT 0,
         remaining_bytes BIGINT NOT NULL DEFAULT 0,
@@ -2257,6 +2269,18 @@ async function ensureProxyEntitlementsSchema(): Promise<void> {
     `);
     await db.execute(sql`
       ALTER TABLE proxy_entitlements
+      ADD COLUMN IF NOT EXISTS total_points_purchased INTEGER NOT NULL DEFAULT 0
+    `);
+    await db.execute(sql`
+      ALTER TABLE proxy_entitlements
+      ADD COLUMN IF NOT EXISTS total_points_used INTEGER NOT NULL DEFAULT 0
+    `);
+    await db.execute(sql`
+      ALTER TABLE proxy_entitlements
+      ADD COLUMN IF NOT EXISTS remaining_points INTEGER NOT NULL DEFAULT 0
+    `);
+    await db.execute(sql`
+      ALTER TABLE proxy_entitlements
       ADD COLUMN IF NOT EXISTS total_bytes_purchased BIGINT NOT NULL DEFAULT 0
     `);
     await db.execute(sql`
@@ -2267,7 +2291,19 @@ async function ensureProxyEntitlementsSchema(): Promise<void> {
       ALTER TABLE proxy_entitlements
       ADD COLUMN IF NOT EXISTS remaining_bytes BIGINT NOT NULL DEFAULT 0
     `);
-    console.log('[schema] proxy_entitlements MB balance migration completed.');
+    // Safe one-time conversion for any existing MB-balance rows that have not been migrated to points yet
+    await db.execute(sql`
+      UPDATE proxy_entitlements
+      SET
+        total_points_purchased = GREATEST(1, ROUND(total_bytes_purchased / (2.0 * 1024 * 1024))::integer),
+        total_points_used = GREATEST(0, ROUND(total_bytes_used / (2.0 * 1024 * 1024))::integer),
+        remaining_points = CASE
+          WHEN remaining_bytes > 0 THEN GREATEST(1, ROUND(remaining_bytes / (2.0 * 1024 * 1024))::integer)
+          ELSE 0
+        END
+      WHERE total_points_purchased = 0 AND total_bytes_purchased > 0
+    `);
+    console.log('[schema] proxy_entitlements points migration completed.');
   } catch (err) {
     console.error('[schema] Failed to ensure proxy_entitlements schema:', err);
   }

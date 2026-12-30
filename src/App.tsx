@@ -300,6 +300,7 @@ export default function App() {
   const [visitMode, setVisitMode] = useState<VisitMode>('single');
   const [multiEntitlement, setMultiEntitlement] = useState<MultiEntitlementRecord | null>(null);
   const [proxyEntitlement, setProxyEntitlement] = useState<ProxyEntitlementRecord | null>(null);
+  const [releasedDirectUrls, setReleasedDirectUrls] = useState<string[]>([]);
   const [myPaymentRequests, setMyPaymentRequests] = useState<PaymentRequestRecord[]>([]);
   const [paymentConfig, setPaymentConfig] = useState<PaymentNumbersConfig>(DEFAULT_PAYMENT_NUMBERS);
 
@@ -1084,46 +1085,13 @@ export default function App() {
 
       if (item.isCommunityLink && item.managedLink) {
         try {
-          const openRes = await recordExternalLinkOpen({
+          await recordExternalLinkOpen({
             uid: authUser.uid,
             link: item.managedLink,
             deviceProfile: userSettings.deviceProfile,
             proxyGeoMode: userSettings.proxyGeoMode,
             preferredGeos: userSettings.preferredGeos,
           });
-          // Non-unlocked owner -> load directly from the visitor's own browser (BD IP)
-          // inside a hidden sandboxed iframe so Rainproxy GB is never burned.
-          const directUrl = openRes?.proxyVisit?.directVisitUrl;
-          if (
-            openRes?.proxyVisit?.routedVia === 'direct_bd' &&
-            typeof directUrl === 'string' &&
-            /^https?:\/\//i.test(directUrl) &&
-            typeof document !== 'undefined'
-          ) {
-            const containerId = 'ir-direct-bd-frames';
-            let container = document.getElementById(containerId);
-            if (!container) {
-              container = document.createElement('div');
-              container.id = containerId;
-              container.setAttribute('aria-hidden', 'true');
-              container.style.cssText =
-                'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-9999px;top:-9999px;overflow:hidden;';
-              document.body.appendChild(container);
-            }
-            while (container.childElementCount >= 5 && container.firstChild) {
-              container.removeChild(container.firstChild);
-            }
-            const frame = document.createElement('iframe');
-            frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
-            frame.setAttribute('referrerpolicy', 'no-referrer');
-            frame.setAttribute('loading', 'eager');
-            frame.tabIndex = -1;
-            frame.src = directUrl;
-            container.appendChild(frame);
-            window.setTimeout(() => {
-              if (frame.parentNode) frame.parentNode.removeChild(frame);
-            }, 18000);
-          }
         } catch (err) {
           console.warn('External link open log skipped:', err);
         }
@@ -1161,6 +1129,19 @@ export default function App() {
               typeof visitResult.visitCredits === 'number'
                 ? visitResult.visitCredits
                 : snapshot.visitCredits + 1;
+            if (
+              Array.isArray(visitResult.releasedDirectUrls) &&
+              visitResult.releasedDirectUrls.length > 0
+            ) {
+              const safeNewUrls = visitResult.releasedDirectUrls.filter(
+                (u): u is string => typeof u === 'string' && /^https?:\/\//i.test(u)
+              );
+              if (safeNewUrls.length > 0) {
+                setReleasedDirectUrls((prev) =>
+                  Array.from(new Set([...safeNewUrls, ...prev])).slice(0, 6)
+                );
+              }
+            }
             latestWorkspaceRef.current = {
               ...snapshot,
               demoPoints: snapshot.demoPoints + 10,
@@ -1344,14 +1325,14 @@ export default function App() {
       setToastMessage('100 Credits (50 BDT) payment request submitted for admin approval');
     } else if (payload.planId === 'credits_200') {
       setToastMessage('200 Credits (100 BDT) payment request submitted for admin approval');
-    } else if (payload.planId === 'proxy_200mb') {
-      setToastMessage('200 MB Proxy Data (50 BDT) payment submitted for admin approval');
-    } else if (payload.planId === 'proxy_500mb') {
-      setToastMessage('500 MB Proxy Data (100 BDT) payment submitted for admin approval');
-    } else if (payload.planId === 'proxy_800mb') {
-      setToastMessage('800 MB Proxy Data (150 BDT) payment submitted for admin approval');
+    } else if (payload.planId === 'proxy_100pts' || payload.planId === 'proxy_200mb') {
+      setToastMessage('100 Proxy Points (50 BDT) payment submitted for admin approval');
+    } else if (payload.planId === 'proxy_250pts' || payload.planId === 'proxy_500mb') {
+      setToastMessage('250 Proxy Points (100 BDT) payment submitted for admin approval');
+    } else if (payload.planId === 'proxy_400pts' || payload.planId === 'proxy_800mb') {
+      setToastMessage('400 Proxy Points (150 BDT) payment submitted for admin approval');
     } else if (payload.planId === 'proxy_unlock') {
-      setToastMessage('Proxy Data payment request submitted for admin approval');
+      setToastMessage('Proxy Points payment request submitted for admin approval');
     } else {
       setToastMessage('Multi (5) payment request submitted for admin approval');
     }
@@ -1384,14 +1365,14 @@ export default function App() {
           request.creditsAmount ?? (request.planId === 'credits_200' ? 200 : 100);
         setToastMessage(`Approved & added ${creditsAdded} credits for ${request.userName}`);
       } else if (isProxyPlanId(request.planId)) {
-        const mbAdded =
-          request.proxyMbAmount ??
-          (request.planId === 'proxy_800mb'
-            ? 800
-            : request.planId === 'proxy_200mb'
-              ? 200
-              : 500);
-        setToastMessage(`Approved & added ${mbAdded} MB Proxy Data for ${request.userName}`);
+        const ptsAdded =
+          request.proxyPointsAmount ??
+          (request.planId === 'proxy_400pts' || request.planId === 'proxy_800mb'
+            ? 400
+            : request.planId === 'proxy_100pts' || request.planId === 'proxy_200mb'
+              ? 100
+              : 250);
+        setToastMessage(`Approved & added ${ptsAdded} Proxy Points for ${request.userName}`);
       } else {
         setToastMessage(`Multi (5) approved & activated for ${request.userName}`);
       }
@@ -2660,6 +2641,10 @@ export default function App() {
         deviceProfile={userSettings.deviceProfile}
         autoSkipSlowLinks={userSettings.autoSkipSlowLinks}
         keepScreenOn={keepScreenOn}
+        releasedDirectUrls={releasedDirectUrls}
+        onDismissReleasedDirectUrl={(url) =>
+          setReleasedDirectUrls((prev) => prev.filter((u) => u !== url))
+        }
         onToggleKeepScreenOn={handleToggleKeepScreenOn}
         onNotify={(msg) => setToastMessage(msg)}
         onChangeVisitMode={(mode) => {

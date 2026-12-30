@@ -4,9 +4,9 @@ import { SHOP_ITEMS } from '../data/demoData';
 import {
   CREDIT_PACK_100,
   CREDIT_PACK_200,
-  PROXY_DATA_PACKS,
-  ProxyDataPlanId,
-  formatProxyDataSize,
+  PROXY_POINT_PACKS,
+  ProxyPointPlanId,
+  formatProxyPoints,
 } from '../services/paymentService';
 import { ProxyEntitlementRecord, ShopRewardItem, UserProfileData } from '../types';
 
@@ -27,7 +27,7 @@ interface ShopScreenProps {
   onUnlockShopItem: (item: ShopRewardItem) => Promise<void> | void;
   onApplyAccent: (accent: UserProfileData['activeAccent']) => Promise<void> | void;
   onOpenProLocked: () => void;
-  onOpenProxyUnlock?: (planId: ProxyDataPlanId) => void;
+  onOpenProxyUnlock?: (planId: ProxyPointPlanId) => void;
   onOpenBuyCredits?: (planId: 'credits_100' | 'credits_200') => void;
 }
 
@@ -180,12 +180,12 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
         </div>
       )}
 
-      {/* TAB: Proxy Data Packs (৳50 / ৳100 / ৳150) */}
+      {/* TAB: Proxy Point Packs (৳50 / ৳100 / ৳150) */}
       {activeTab === 'proxy' && onOpenProxyUnlock && (() => {
-        const remainingBytes = Math.max(0, proxyEntitlement?.remainingBytes ?? 0);
-        const totalPurchased = Math.max(0, proxyEntitlement?.totalBytesPurchased ?? 0);
-        const totalUsed = Math.max(0, proxyEntitlement?.totalBytesUsed ?? 0);
-        const pct = totalPurchased > 0 ? Math.min(100, Math.round((remainingBytes / totalPurchased) * 100)) : 0;
+        const remainingPoints = Math.max(0, proxyEntitlement?.remainingPoints ?? 0);
+        const totalPurchased = Math.max(0, proxyEntitlement?.totalPointsPurchased ?? 0);
+        const totalUsed = Math.max(0, proxyEntitlement?.totalPointsUsed ?? 0);
+        const pct = totalPurchased > 0 ? Math.min(100, Math.round((remainingPoints / totalPurchased) * 100)) : 0;
 
         return (
           <div className="space-y-4">
@@ -197,10 +197,10 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                   </div>
                   <div>
                     <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                      Proxy Data Balance
+                      Proxy Points Balance
                     </p>
                     <p className="font-mono-num text-xl font-extrabold text-[#00FF87]">
-                      {formatProxyDataSize(remainingBytes)}
+                      {formatProxyPoints(remainingPoints)}
                     </p>
                   </div>
                 </div>
@@ -211,7 +211,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       : 'border-white/15 bg-white/5 text-slate-300'
                   }`}
                 >
-                  {isProxyUnlockActive ? 'Foreign IP Active' : '0 MB · BD Direct Mode'}
+                  {isProxyUnlockActive ? 'Foreign IP Active' : '0 PTS · BD Direct Mode'}
                 </span>
               </div>
 
@@ -224,19 +224,19 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                     />
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-slate-400">
-                    <span>Used: {formatProxyDataSize(totalUsed)}</span>
-                    <span>Total Bought: {formatProxyDataSize(totalPurchased)}</span>
+                    <span>Used: {formatProxyPoints(totalUsed)}</span>
+                    <span>Total Bought: {formatProxyPoints(totalPurchased)}</span>
                   </div>
                 </div>
               )}
 
               <p className="text-xs leading-relaxed text-slate-300">
-                ব্যালেন্স থাকলে আপনার লিংকে ফ্রি ইউজার ভিজিট করলেও বিদেশি (Non-BD) IP দিয়ে ইমপ্রেশন যাবে। ব্যালেন্স 0 MB হলেই অটোমেটিক BD ডিরেক্ট মোডে চলে যাবে।
+                ১ পয়েন্ট = ১টি বিদেশি (Non-BD) IP ভিজিট। আপনার ব্যালেন্স থাকলে ফ্রি ইউজার ভিজিট করলেও বিদেশি IP যাবে, আর 0 PTS হলেই অটোমেটিক BD ডিরেক্ট মোডে চলে যাবে।
               </p>
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-              {PROXY_DATA_PACKS.map((pack) => (
+              {PROXY_POINT_PACKS.map((pack) => (
                 <div
                   key={pack.planId}
                   className="neon-prism-panel flex flex-col justify-between rounded-3xl p-5"
@@ -251,7 +251,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       </span>
                     </div>
                     <h2 className="font-display mt-3 text-base font-bold text-white">
-                      {pack.mbAmount} MB Proxy Data
+                      {pack.pointsAmount} Proxy Points
                     </h2>
                     <p className="mt-1 text-xs text-slate-400">{pack.subtitle}</p>
                   </div>
@@ -270,7 +270,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       <span>
                         {hasPendingProxyPayment
                           ? 'Payment Pending'
-                          : `Buy ${pack.mbAmount} MB — ৳${pack.priceBdt}`}
+                          : `Buy ${pack.pointsAmount} PTS — ৳${pack.priceBdt}`}
                       </span>
                     </button>
                   </div>

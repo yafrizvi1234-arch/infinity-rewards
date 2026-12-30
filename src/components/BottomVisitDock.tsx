@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
-  CheckCircle2, ChevronDown, ChevronUp, Clock, Fingerprint, Globe,
+  CheckCircle2, ChevronDown, ChevronUp, Clock, ExternalLink, Fingerprint, Globe,
   Layers, Loader2, Maximize2, Minimize2, Moon, Pause, PictureInPicture2, Play, Route,
   ShieldCheck, SkipForward, Sparkles, Sun, Timer, Users, Wifi, X,
 } from 'lucide-react';
@@ -32,6 +32,8 @@ interface BottomVisitDockProps {
   deviceProfile?: ProxyDeviceProfile;
   autoSkipSlowLinks?: boolean;
   keepScreenOn?: boolean;
+  releasedDirectUrls?: string[];
+  onDismissReleasedDirectUrl?: (url: string) => void;
   onToggleKeepScreenOn?: (next: boolean) => void;
   onNotify?: (message: string) => void;
   onChangeVisitMode?: (mode: VisitMode) => void;
@@ -170,7 +172,8 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
   isOpen, links, initialLinkId, preferredBatchIds, sessionNonce,
   isMulti5Active, multi5DaysLeft, visitMode, cooldowns, nowMs,
   visitorGeoCode = 'XX', visitPacing = 'normal', deviceProfile = 'mixed',
-  keepScreenOn = true, onToggleKeepScreenOn, onNotify, onChangeVisitMode, onCompleteLinkVisit,
+  keepScreenOn = true, releasedDirectUrls = [], onDismissReleasedDirectUrl,
+  onToggleKeepScreenOn, onNotify, onChangeVisitMode, onCompleteLinkVisit,
   onOpenProLocked, onClose,
 }) => {
   const prefersReducedMotion = useReducedMotion();
@@ -1045,59 +1048,154 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                     );
                   }
 
+                  const isBdDirect = Boolean(
+                    item.isCommunityLink && !item.managedLink?.ownerProxyUnlocked
+                  );
+                  const safeItemUrl = /^https?:\/\//i.test(item.url) ? item.url : '';
+
                   return (
-                    <div key={item.id} className="relative z-10 flex h-full flex-col justify-between gap-2.5 px-4 py-3 sm:px-5">
-                      <div className="flex items-center gap-4">
-                        <ProgressRing progress={itemIsProcessing ? 100 : progressPct} secondsLabel={itemIsProcessing ? '•••' : `${remainingSec}s`} showSpinner={itemIsProcessing} variant={itemIsProcessing ? 'processing' : 'spectrum'} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1 rounded-md border border-[#00FF87]/45 bg-[#00FF87]/12 px-1.5 py-0.5 text-[10px] font-bold text-[#00FF87]">
-                              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#00FF87]" />
-                              LIVE
-                            </span>
-                            <span className="inline-flex items-center gap-1 rounded-md border border-[#00F5FF]/45 bg-[#00F5FF]/12 px-1.5 py-0.5 text-[10px] font-semibold text-[#67E8F9]">
-                              <ShieldCheck className="h-3 w-3" />
-                              Proxy Active
-                            </span>
-                            <span className="inline-flex items-center gap-1 rounded-md border border-[#B84DFF]/45 bg-[#B84DFF]/12 px-1.5 py-0.5 text-[10px] font-semibold text-[#D8B4FE]">
-                              <Fingerprint className="h-3 w-3" />
-                              Chrome TLS · Real JS ({deviceProfile === 'mobile' ? 'Mobile' : deviceProfile === 'desktop' ? 'Desktop' : 'Mixed'})
-                            </span>
-                          </div>
-                          <p className="mt-1.5 truncate text-sm font-bold text-white">{item.domain || item.title}</p>
-                          <p className="truncate text-[11px] text-slate-400">{item.title} · publisher {item.managedLink?.ownerName || 'Member'}</p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-1 rounded-xl border border-white/10 bg-[#050817]/85 px-2 py-2">
-                        {pipelineSteps.map((step, idx) => {
-                          const Icon = step.icon;
-                          const done = idx < stageIndex || itemIsProcessing;
-                          const active = idx === stageIndex && !itemIsProcessing;
-                          return (
-                            <React.Fragment key={step.label}>
-                              <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
-                                <span className={`flex h-6 w-6 items-center justify-center rounded-full border transition-all ${done ? 'border-[#00FF87]/60 bg-[#00FF87]/20 text-[#00FF87]' : active ? `${step.border} ${step.bg} ${step.text} shadow-[0_0_12px_-2px_currentColor]` : 'border-white/15 bg-white/5 text-slate-500'}`}>
-                                  {done ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Icon className={`h-3.5 w-3.5 ${active ? 'animate-pulse' : ''}`} />}
-                                </span>
-                                <span className={`truncate text-[9px] font-semibold uppercase tracking-wide ${done ? 'text-[#00FF87]' : active ? step.text : 'text-slate-500'}`}>{step.label}</span>
+                    <div key={item.id} className="relative z-10 flex h-full flex-col justify-between gap-2 px-3 py-2.5 sm:px-4">
+                      {isBdDirect && safeItemUrl ? (
+                        <>
+                          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <ProgressRing
+                                progress={itemIsProcessing ? 100 : progressPct}
+                                secondsLabel={itemIsProcessing ? '•••' : `${remainingSec}s`}
+                                showSpinner={itemIsProcessing}
+                                size={44}
+                                stroke={4}
+                                variant={itemIsProcessing ? 'processing' : 'spectrum'}
+                              />
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/45 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                                    <Globe className="h-2.5 w-2.5" />
+                                    BD Direct
+                                  </span>
+                                  <span className="truncate text-xs font-bold text-white">
+                                    {item.domain || item.title}
+                                  </span>
+                                </div>
+                                <p className="truncate text-[10px] text-slate-400">
+                                  Owner has 0 Proxy Points · Loading on your real BD IP
+                                </p>
                               </div>
-                              {idx < pipelineSteps.length - 1 && (
-                                <span className="h-px w-3 shrink-0 rounded-full" style={{ background: idx < stageIndex || itemIsProcessing ? 'linear-gradient(90deg, #00F5FF, #B84DFF, #FF2E93, #00FF87)' : 'rgba(255,255,255,0.1)' }} />
-                              )}
-                            </React.Fragment>
-                          );
-                        })}
-                      </div>
+                            </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Timer className="h-3 w-3 text-[#C084FC]" />
-                          Dwell window 20–35s · server-side fetch
-                          {visitPacing === 'safe' ? ' · Safe Pacing (+6s)' : ''}
-                        </span>
-                        <span className="font-mono-num inline-flex items-center gap-1.5 text-slate-300"><Clock className="h-3 w-3 text-[#00F5FF]" />{itemIsProcessing ? 'Finalizing…' : `${remainingSec}s remaining`}</span>
-                      </div>
+                            <a
+                              href={safeItemUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-[#00FF87]/55 bg-[#00FF87]/18 px-2.5 py-1 text-[11px] font-bold text-[#00FF87] transition-colors hover:bg-[#00FF87]/28"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              <span>Open BD Tab</span>
+                            </a>
+                          </div>
+
+                          <div className="relative min-h-[140px] flex-1 overflow-hidden rounded-xl border border-white/15 bg-white">
+                            <iframe
+                              key={`${item.id}-${sessionNonce}`}
+                              src={safeItemUrl}
+                              title={`BD direct visit ${item.domain || item.title}`}
+                              referrerPolicy="no-referrer"
+                              sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+                              loading="eager"
+                              className="h-full w-full border-0 bg-white"
+                            />
+                            <div className="pointer-events-none absolute right-2 bottom-2 rounded-md border border-slate-900/20 bg-slate-950/80 px-2 py-0.5 text-[9px] font-semibold text-slate-200 backdrop-blur-sm">
+                              ব্ল্যাংক দেখলে উপরে &quot;Open BD Tab&quot; চাপুন
+                            </div>
+                          </div>
+
+                          {releasedDirectUrls.length > 0 && (
+                            <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border border-[#00F5FF]/35 bg-[#00F5FF]/10 px-2.5 py-1 text-[10px] text-cyan-100">
+                              <span className="font-bold text-[#00F5FF]">
+                                Released BD Visit ({releasedDirectUrls.length}):
+                              </span>
+                              {releasedDirectUrls.slice(0, 3).map((u, idx) => (
+                                <span key={u + idx} className="inline-flex items-center gap-1">
+                                  <a
+                                    href={u}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={() => onDismissReleasedDirectUrl?.(u)}
+                                    className="inline-flex items-center gap-1 rounded border border-[#00FF87]/45 bg-[#00FF87]/15 px-1.5 py-0.5 font-bold text-[#00FF87] hover:bg-[#00FF87]/25"
+                                  >
+                                    <ExternalLink className="h-2.5 w-2.5" />
+                                    Open #{idx + 1}
+                                  </a>
+                                  {onDismissReleasedDirectUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDismissReleasedDirectUrl(u)}
+                                      aria-label="Dismiss released link"
+                                      className="text-slate-400 hover:text-white"
+                                    >
+                                      ×
+                                    </button>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-4">
+                            <ProgressRing progress={itemIsProcessing ? 100 : progressPct} secondsLabel={itemIsProcessing ? '•••' : `${remainingSec}s`} showSpinner={itemIsProcessing} variant={itemIsProcessing ? 'processing' : 'spectrum'} />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-md border border-[#00FF87]/45 bg-[#00FF87]/12 px-1.5 py-0.5 text-[10px] font-bold text-[#00FF87]">
+                                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#00FF87]" />
+                                  LIVE
+                                </span>
+                                <span className="inline-flex items-center gap-1 rounded-md border border-[#00F5FF]/45 bg-[#00F5FF]/12 px-1.5 py-0.5 text-[10px] font-semibold text-[#67E8F9]">
+                                  <ShieldCheck className="h-3 w-3" />
+                                  Proxy Active
+                                </span>
+                                <span className="inline-flex items-center gap-1 rounded-md border border-[#B84DFF]/45 bg-[#B84DFF]/12 px-1.5 py-0.5 text-[10px] font-semibold text-[#D8B4FE]">
+                                  <Fingerprint className="h-3 w-3" />
+                                  Chrome TLS · Real JS ({deviceProfile === 'mobile' ? 'Mobile' : deviceProfile === 'desktop' ? 'Desktop' : 'Mixed'})
+                                </span>
+                              </div>
+                              <p className="mt-1.5 truncate text-sm font-bold text-white">{item.domain || item.title}</p>
+                              <p className="truncate text-[11px] text-slate-400">{item.title} · publisher {item.managedLink?.ownerName || 'Member'}</p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-1 rounded-xl border border-white/10 bg-[#050817]/85 px-2 py-2">
+                            {pipelineSteps.map((step, idx) => {
+                              const Icon = step.icon;
+                              const done = idx < stageIndex || itemIsProcessing;
+                              const active = idx === stageIndex && !itemIsProcessing;
+                              return (
+                                <React.Fragment key={step.label}>
+                                  <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
+                                    <span className={`flex h-6 w-6 items-center justify-center rounded-full border transition-all ${done ? 'border-[#00FF87]/60 bg-[#00FF87]/20 text-[#00FF87]' : active ? `${step.border} ${step.bg} ${step.text} shadow-[0_0_12px_-2px_currentColor]` : 'border-white/15 bg-white/5 text-slate-500'}`}>
+                                      {done ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Icon className={`h-3.5 w-3.5 ${active ? 'animate-pulse' : ''}`} />}
+                                    </span>
+                                    <span className={`truncate text-[9px] font-semibold uppercase tracking-wide ${done ? 'text-[#00FF87]' : active ? step.text : 'text-slate-500'}`}>{step.label}</span>
+                                  </div>
+                                  {idx < pipelineSteps.length - 1 && (
+                                    <span className="h-px w-3 shrink-0 rounded-full" style={{ background: idx < stageIndex || itemIsProcessing ? 'linear-gradient(90deg, #00F5FF, #B84DFF, #FF2E93, #00FF87)' : 'rgba(255,255,255,0.1)' }} />
+                                  )}
+                                </React.Fragment>
+                              );
+                            })}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Timer className="h-3 w-3 text-[#C084FC]" />
+                              Dwell window 20–35s · server-side fetch
+                              {visitPacing === 'safe' ? ' · Safe Pacing (+6s)' : ''}
+                            </span>
+                            <span className="font-mono-num inline-flex items-center gap-1.5 text-slate-300"><Clock className="h-3 w-3 text-[#00F5FF]" />{itemIsProcessing ? 'Finalizing…' : `${remainingSec}s remaining`}</span>
+                          </div>
+                        </>
+                      )}
                     </div>
                   );
                 })}
@@ -1107,8 +1205,10 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                 <span className="flex items-center gap-1.5 truncate">
                   <ShieldCheck className="h-3 w-3 shrink-0 text-[#00FF87]" />
                   <span className="truncate">
-                    Rotating Residential Proxy · No client IP leak
-                    {focusedItem?.targetGeos && focusedItem.targetGeos.length > 0 ? ` · GEO: ${focusedItem.targetGeos.slice(0, 4).join('/')}` : ''}
+                    {focusedItem?.isCommunityLink && !focusedItem?.managedLink?.ownerProxyUnlocked
+                      ? 'BD Direct Mode · Real visitor IP (0 Proxy Points on owner)'
+                      : 'Rotating Residential Proxy · No client IP leak'}
+                    {focusedItem?.targetGeos && focusedItem.targetGeos.length > 0 && focusedItem?.managedLink?.ownerProxyUnlocked ? ` · GEO: ${focusedItem.targetGeos.slice(0, 4).join('/')}` : ''}
                     {visitorGeoCode && visitorGeoCode !== 'XX' ? ` (You: ${visitorGeoCode})` : ''}
                   </span>
                 </span>

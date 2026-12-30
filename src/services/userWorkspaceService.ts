@@ -231,11 +231,13 @@ export async function recordVerifiedVisit(params: {
   activityId: string;
   visitCredits?: number;
   releasedImpressionsCount?: number;
+  releasedDirectUrls?: string[];
 }> {
   const result = await apiRequest<{
     activityId: string;
     visitCredits?: number;
     releasedImpressionsCount?: number;
+    releasedDirectUrls?: string[];
   }>('/api/workspace/visit', {
     method: 'POST',
     body: {
