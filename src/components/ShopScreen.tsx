@@ -251,7 +251,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       </span>
                     </div>
                     <h2 className="font-display mt-3 text-base font-bold text-white">
-                      {pack.mbAmount} MB Proxy Data
+                      {pack.title}
                     </h2>
                     <p className="mt-1 text-xs text-slate-400">{pack.subtitle}</p>
                   </div>
@@ -270,7 +270,7 @@ export const ShopScreen: React.FC<ShopScreenProps> = ({
                       <span>
                         {hasPendingProxyPayment
                           ? 'Payment Pending'
-                          : `Buy ${pack.mbAmount} MB — ৳${pack.priceBdt}`}
+                          : `Buy ${pack.mbAmount >= 1000 ? '1 GB' : `${pack.mbAmount} MB`} — ৳${pack.priceBdt}`}
                       </span>
                     </button>
                   </div>

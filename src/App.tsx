@@ -1326,11 +1326,11 @@ export default function App() {
     } else if (payload.planId === 'credits_200') {
       setToastMessage('200 Credits (100 BDT) payment request submitted for admin approval');
     } else if (payload.planId === 'proxy_200mb' || payload.planId === 'proxy_100pts') {
-      setToastMessage('200 MB Proxy Data (50 BDT) payment submitted for admin approval');
+      setToastMessage('320 MB Proxy Data (50 BDT) payment submitted for admin approval');
     } else if (payload.planId === 'proxy_500mb' || payload.planId === 'proxy_250pts') {
-      setToastMessage('500 MB Proxy Data (100 BDT) payment submitted for admin approval');
+      setToastMessage('650 MB Proxy Data (100 BDT) payment submitted for admin approval');
     } else if (payload.planId === 'proxy_800mb' || payload.planId === 'proxy_400pts') {
-      setToastMessage('800 MB Proxy Data (150 BDT) payment submitted for admin approval');
+      setToastMessage('1000 MB (1 GB) Proxy Data (150 BDT) payment submitted for admin approval');
     } else if (payload.planId === 'proxy_unlock') {
       setToastMessage('Proxy Data payment request submitted for admin approval');
     } else {
@@ -1368,10 +1368,10 @@ export default function App() {
         const mbAdded =
           request.proxyMbAmount ??
           (request.planId === 'proxy_800mb' || request.planId === 'proxy_400pts'
-            ? 800
+            ? 1000
             : request.planId === 'proxy_200mb' || request.planId === 'proxy_100pts'
-              ? 200
-              : 500);
+              ? 320
+              : 650);
         setToastMessage(`Approved & added ${mbAdded} MB Proxy Data for ${request.userName}`);
       } else {
         setToastMessage(`Multi (5) approved & activated for ${request.userName}`);

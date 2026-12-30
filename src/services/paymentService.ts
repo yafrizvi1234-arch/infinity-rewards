@@ -75,26 +75,26 @@ export const PROXY_DATA_PACKS: Array<{
 }> = [
   {
     planId: 'proxy_200mb',
-    mbAmount: 200,
+    mbAmount: 320,
     priceBdt: 50,
     banglaPrice: '৫০ টাকা',
-    title: '200 MB Proxy Data',
+    title: '320 MB Proxy Data',
     subtitle: 'Starter pack · Foreign IP visits',
   },
   {
     planId: 'proxy_500mb',
-    mbAmount: 500,
+    mbAmount: 650,
     priceBdt: 100,
     banglaPrice: '১০০ টাকা',
-    title: '500 MB Proxy Data',
+    title: '650 MB Proxy Data',
     subtitle: 'Best value · Foreign IP visits',
   },
   {
     planId: 'proxy_800mb',
-    mbAmount: 800,
+    mbAmount: 1000,
     priceBdt: 150,
     banglaPrice: '১৫০ টাকা',
-    title: '800 MB Proxy Data',
+    title: '1000 MB (1 GB) Proxy Data',
     subtitle: 'Power pack · Foreign IP visits',
   },
 ];
@@ -163,12 +163,12 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
   if (planId === 'proxy_100pts') {
     return {
       planId: 'proxy_100pts',
-      title: '200 MB Proxy Data',
+      title: '320 MB Proxy Data',
       priceBdt: 50,
       banglaPrice: '৫০ টাকা',
       creditsAmount: 0,
       proxyPointsAmount: 100,
-      proxyMbAmount: 200,
+      proxyMbAmount: 320,
       isCreditPack: false,
       isProxyPack: true,
     };
@@ -176,12 +176,12 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
   if (planId === 'proxy_250pts') {
     return {
       planId: 'proxy_250pts',
-      title: '500 MB Proxy Data',
+      title: '650 MB Proxy Data',
       priceBdt: 100,
       banglaPrice: '১০০ টাকা',
       creditsAmount: 0,
       proxyPointsAmount: 250,
-      proxyMbAmount: 500,
+      proxyMbAmount: 650,
       isCreditPack: false,
       isProxyPack: true,
     };
@@ -189,12 +189,12 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
   if (planId === 'proxy_400pts') {
     return {
       planId: 'proxy_400pts',
-      title: '800 MB Proxy Data',
+      title: '1000 MB (1 GB) Proxy Data',
       priceBdt: 150,
       banglaPrice: '১৫০ টাকা',
       creditsAmount: 0,
       proxyPointsAmount: 400,
-      proxyMbAmount: 800,
+      proxyMbAmount: 1000,
       isCreditPack: false,
       isProxyPack: true,
     };
@@ -202,12 +202,12 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
   if (planId === 'proxy_unlock') {
     return {
       planId: 'proxy_unlock',
-      title: 'Proxy Data · 500 MB (Legacy)',
+      title: 'Proxy Data · 650 MB (Legacy)',
       priceBdt: 90,
       banglaPrice: '৯০ টাকা',
       creditsAmount: 0,
       proxyPointsAmount: 0,
-      proxyMbAmount: 500,
+      proxyMbAmount: 650,
       isCreditPack: false,
       isProxyPack: true,
     };

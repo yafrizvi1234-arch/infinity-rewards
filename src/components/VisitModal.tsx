@@ -595,7 +595,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                           }`}
                         >
                           <p className="font-mono-num text-xs font-extrabold text-[#00FF87]">
-                            {pack.mbAmount} MB
+                            {pack.mbAmount >= 1000 ? '1 GB' : `${pack.mbAmount} MB`}
                           </p>
                           <p className="text-[11px] font-semibold text-slate-200">
                             ৳{pack.priceBdt}
@@ -628,7 +628,9 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                     {isCreditCheckout
                       ? `${planMeta.creditsAmount} Credits`
                       : isProxyCheckout
-                        ? `${planMeta.proxyMbAmount} MB`
+                        ? planMeta.proxyMbAmount >= 1000
+                          ? '1000 MB (1 GB)'
+                          : `${planMeta.proxyMbAmount} MB`
                         : `${MULTI5_SUBSCRIPTION_DAYS} Days`}
                   </p>
                 </div>

@@ -100,8 +100,8 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
       amountBdt: 50,
       creditsAmount: 0,
       proxyPointsAmount: 100,
-      proxyMbAmount: 200,
-      label: 'Proxy Data · 200 MB',
+      proxyMbAmount: 320,
+      label: 'Proxy Data · 320 MB',
     };
   }
   if (rawPlanId === PROXY_250PTS_PLAN_ID) {
@@ -110,8 +110,8 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
       amountBdt: 100,
       creditsAmount: 0,
       proxyPointsAmount: 250,
-      proxyMbAmount: 500,
-      label: 'Proxy Data · 500 MB',
+      proxyMbAmount: 650,
+      label: 'Proxy Data · 650 MB',
     };
   }
   if (rawPlanId === PROXY_400PTS_PLAN_ID) {
@@ -120,8 +120,8 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
       amountBdt: 150,
       creditsAmount: 0,
       proxyPointsAmount: 400,
-      proxyMbAmount: 800,
-      label: 'Proxy Data · 800 MB',
+      proxyMbAmount: 1000,
+      label: 'Proxy Data · 1000 MB (1 GB)',
     };
   }
   if (rawPlanId === PROXY_200MB_PLAN_ID) {
@@ -130,8 +130,8 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
       amountBdt: 50,
       creditsAmount: 0,
       proxyPointsAmount: 0,
-      proxyMbAmount: 200,
-      label: 'Proxy Data · 200 MB',
+      proxyMbAmount: 320,
+      label: 'Proxy Data · 320 MB',
     };
   }
   if (rawPlanId === PROXY_500MB_PLAN_ID) {
@@ -140,8 +140,8 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
       amountBdt: 100,
       creditsAmount: 0,
       proxyPointsAmount: 0,
-      proxyMbAmount: 500,
-      label: 'Proxy Data · 500 MB',
+      proxyMbAmount: 650,
+      label: 'Proxy Data · 650 MB',
     };
   }
   if (rawPlanId === PROXY_800MB_PLAN_ID) {
@@ -150,8 +150,8 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
       amountBdt: 150,
       creditsAmount: 0,
       proxyPointsAmount: 0,
-      proxyMbAmount: 800,
-      label: 'Proxy Data · 800 MB',
+      proxyMbAmount: 1000,
+      label: 'Proxy Data · 1000 MB (1 GB)',
     };
   }
   if (rawPlanId === PROXY_UNLOCK_PLAN_ID) {
@@ -160,8 +160,8 @@ export function resolvePaymentPlan(rawPlanId?: unknown): {
       amountBdt: 90,
       creditsAmount: 0,
       proxyPointsAmount: 0,
-      proxyMbAmount: 500,
-      label: 'Proxy Data · 500 MB (Legacy)',
+      proxyMbAmount: 650,
+      label: 'Proxy Data · 650 MB (Legacy)',
     };
   }
   if (rawPlanId === CREDITS_100_PLAN_ID) {
