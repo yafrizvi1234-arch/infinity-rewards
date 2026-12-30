@@ -947,7 +947,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                     maxLength={24}
                     value={bkashInput}
                     onChange={(e) => setBkashInput(e.target.value)}
-                    placeholder="017XXXXXXXX"
+                    placeholder="01768735122"
                     className="font-mono-num min-h-[42px] w-full rounded-xl border border-white/15 bg-[#050817]/85 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#FF2E93] focus:outline-none"
                   />
                 </div>
@@ -963,7 +963,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                     maxLength={24}
                     value={nagadInput}
                     onChange={(e) => setNagadInput(e.target.value)}
-                    placeholder="018XXXXXXXX"
+                    placeholder="01768735122"
                     className="font-mono-num min-h-[42px] w-full rounded-xl border border-white/15 bg-[#050817]/85 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#FFB800] focus:outline-none"
                   />
                 </div>

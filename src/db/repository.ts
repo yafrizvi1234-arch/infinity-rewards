@@ -2469,10 +2469,14 @@ export async function getPaymentConfig(defaults: {
     }
 
     const row = rows[0];
+    const cleanBkash = (row.bkashNumber || '').trim();
+    const cleanNagad = (row.nagadNumber || '').trim();
     return {
       id: MULTI5_PLAN_ID as 'multi_5',
-      bkashNumber: row.bkashNumber,
-      nagadNumber: row.nagadNumber,
+      bkashNumber:
+        !cleanBkash || cleanBkash === '01700-000000' ? defaults.bkashNumber : cleanBkash,
+      nagadNumber:
+        !cleanNagad || cleanNagad === '01800-000000' ? defaults.nagadNumber : cleanNagad,
       updatedBy: row.updatedBy ?? undefined,
       updatedByEmail: row.updatedByEmail ?? undefined,
       updatedAtMs: row.updatedAt.getTime(),

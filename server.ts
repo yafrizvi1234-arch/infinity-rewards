@@ -1662,8 +1662,8 @@ export function createApp() {
   app.get('/api/payments/config', requireAuth, async (_req: AuthRequest, res) => {
     try {
       const config = await repo.getPaymentConfig({
-        bkashNumber: process.env.VITE_BKASH_PERSONAL_NUMBER?.trim() || '01700-000000',
-        nagadNumber: process.env.VITE_NAGAD_PERSONAL_NUMBER?.trim() || '01800-000000',
+        bkashNumber: process.env.VITE_BKASH_PERSONAL_NUMBER?.trim() || '01768735122',
+        nagadNumber: process.env.VITE_NAGAD_PERSONAL_NUMBER?.trim() || '01768735122',
       });
       res.json({ config });
     } catch (error) {
@@ -2386,6 +2386,43 @@ async function ensureSettingsSchema(): Promise<void> {
   }
 }
 
+async function ensurePaymentConfigSchema(): Promise<void> {
+  const defaultBkash = process.env.VITE_BKASH_PERSONAL_NUMBER?.trim() || '01768735122';
+  const defaultNagad = process.env.VITE_NAGAD_PERSONAL_NUMBER?.trim() || '01768735122';
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS payment_config (
+        id TEXT PRIMARY KEY,
+        bkash_number TEXT NOT NULL,
+        nagad_number TEXT NOT NULL,
+        updated_by TEXT,
+        updated_by_email TEXT,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await db.execute(sql`
+      INSERT INTO payment_config (id, bkash_number, nagad_number, updated_at)
+      VALUES ('multi_5', ${defaultBkash}, ${defaultNagad}, NOW())
+      ON CONFLICT (id) DO NOTHING
+    `);
+    await db.execute(sql`
+      UPDATE payment_config
+      SET bkash_number = ${defaultBkash}, updated_at = NOW()
+      WHERE id = 'multi_5'
+        AND (BTRIM(bkash_number) = '' OR bkash_number = '01700-000000')
+    `);
+    await db.execute(sql`
+      UPDATE payment_config
+      SET nagad_number = ${defaultNagad}, updated_at = NOW()
+      WHERE id = 'multi_5'
+        AND (BTRIM(nagad_number) = '' OR nagad_number = '01800-000000')
+    `);
+    console.log('[schema] payment_config default number migration completed.');
+  } catch (err) {
+    console.error('[schema] Failed to ensure payment_config schema:', err);
+  }
+}
+
 async function startServer() {
   const app = createApp();
   const httpServer = http.createServer(app);
@@ -2394,6 +2431,7 @@ async function startServer() {
   await ensureProxyEntitlementsSchema();
   await ensureCreditSystemSchema();
   await ensureSettingsSchema();
+  await ensurePaymentConfigSchema();
 
   const isProd = process.env.NODE_ENV === 'production';
 

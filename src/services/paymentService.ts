@@ -253,10 +253,12 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
 
 const envVars = (import.meta as { env?: Record<string, string | undefined> }).env;
 
+export const DEFAULT_PAYMENT_NUMBER = '01768735122';
+
 export const DEFAULT_PAYMENT_NUMBERS: PaymentNumbersConfig = {
   id: MULTI5_PLAN_ID,
-  bkashNumber: envVars?.VITE_BKASH_PERSONAL_NUMBER?.trim() || '01700-000000',
-  nagadNumber: envVars?.VITE_NAGAD_PERSONAL_NUMBER?.trim() || '01800-000000',
+  bkashNumber: envVars?.VITE_BKASH_PERSONAL_NUMBER?.trim() || DEFAULT_PAYMENT_NUMBER,
+  nagadNumber: envVars?.VITE_NAGAD_PERSONAL_NUMBER?.trim() || DEFAULT_PAYMENT_NUMBER,
 };
 
 export interface PaymentChannelConfig {
@@ -272,7 +274,7 @@ export const PAYMENT_CHANNELS: Record<PaymentMethod, PaymentChannelConfig> = {
     id: 'bkash',
     label: 'bKash (Personal)',
     accountType: 'Personal',
-    number: envVars?.VITE_BKASH_PERSONAL_NUMBER?.trim() || '01700-000000',
+    number: envVars?.VITE_BKASH_PERSONAL_NUMBER?.trim() || DEFAULT_PAYMENT_NUMBER,
     instructions: [
       'bKash অ্যাপ থেকে "Send Money" অপশন নির্বাচন করুন (Cash In বা Mobile Recharge করবেন না)।',
       'নিচের Personal নম্বরে ঠিক ৫০ টাকা (50 BDT) Send Money করুন।',
@@ -284,7 +286,7 @@ export const PAYMENT_CHANNELS: Record<PaymentMethod, PaymentChannelConfig> = {
     id: 'nagad',
     label: 'Nagad (Personal)',
     accountType: 'Personal',
-    number: envVars?.VITE_NAGAD_PERSONAL_NUMBER?.trim() || '01800-000000',
+    number: envVars?.VITE_NAGAD_PERSONAL_NUMBER?.trim() || DEFAULT_PAYMENT_NUMBER,
     instructions: [
       'Nagad অ্যাপ থেকে "Send Money" অপশন নির্বাচন করুন (Cash In বা Recharge করবেন না)।',
       'নিচের Personal নম্বরে ঠিক ৫০ টাকা (50 BDT) Send Money করুন।',
