@@ -175,12 +175,12 @@ export interface ProxyEntitlementRecord {
     | 'proxy_800mb';
   active: boolean;
   amountBdt: number;
-  totalPointsPurchased: number;
-  totalPointsUsed: number;
-  remainingPoints: number;
-  totalBytesPurchased?: number;
-  totalBytesUsed?: number;
-  remainingBytes?: number;
+  totalBytesPurchased: number;
+  totalBytesUsed: number;
+  remainingBytes: number;
+  totalPointsPurchased?: number;
+  totalPointsUsed?: number;
+  remainingPoints?: number;
   sourceRequestId: string;
   transactionId: string;
   approvedBy: string;
@@ -215,7 +215,7 @@ export function isProxyEntitlementLive(
 ): boolean {
   if (!entitlement) return false;
   if (!entitlement.active) return false;
-  return (entitlement.remainingPoints ?? 0) > 0;
+  return (entitlement.remainingBytes ?? 0) > 0;
 }
 
 export function getProxyDaysLeft(

@@ -19,8 +19,8 @@ import {
   MULTI5_SUBSCRIPTION_DAYS,
   MULTI5_TRIAL_DAYS,
   PAYMENT_CHANNELS,
-  PROXY_POINT_PACKS,
-  formatProxyPoints,
+  PROXY_DATA_PACKS,
+  formatProxyDataSize,
   getMulti5DaysLeft,
   getPaymentPlanMeta,
   isMulti5EntitlementLive,
@@ -164,7 +164,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
       typeof multiEntitlement.expiresAtMs === 'number' &&
       multiEntitlement.expiresAtMs <= Date.now()
   );
-  const proxyRemainingPoints = Math.max(0, proxyEntitlement?.remainingPoints ?? 0);
+  const proxyRemainingBytes = Math.max(0, proxyEntitlement?.remainingBytes ?? 0);
   const daysLeft = getMulti5DaysLeft(multiEntitlement);
   const showActiveMultiState = !isCreditCheckout && !isProxyCheckout && isMultiActive && !showRenewForm;
   const showActiveSubscriptionState = showActiveMultiState;
@@ -306,12 +306,12 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                     {isCreditCheckout
                       ? 'Buy Visit Credits'
                       : isProxyCheckout
-                        ? 'Buy Proxy Points'
+                        ? 'Buy Proxy Data'
                         : 'Multi Visit (5)'}
                   </h3>
                   <span
                     className={`rounded border px-1.5 py-0.5 text-[10px] font-bold tracking-wide ${
-                      showActiveSubscriptionState || (isProxyCheckout && proxyRemainingPoints > 0)
+                      showActiveSubscriptionState || (isProxyCheckout && proxyRemainingBytes > 0)
                         ? 'border-[#00FF87]/50 bg-[#00FF87]/15 text-[#00FF87]'
                         : 'border-[#FF2E93]/50 bg-[#FF2E93]/15 text-[#FF9AD0]'
                     }`}
@@ -323,7 +323,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                       : isCreditCheckout
                         ? `${visitCredits} CR`
                         : isProxyCheckout
-                          ? formatProxyPoints(proxyRemainingPoints)
+                          ? formatProxyDataSize(proxyRemainingBytes)
                           : isTrialEligible
                             ? `${MULTI5_TRIAL_DAYS}D FREE`
                             : `${MULTI5_PRICE_BDT} BDT`}
@@ -341,7 +341,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                       : isCreditCheckout
                         ? `${visitCredits} CR balance`
                         : isProxyCheckout
-                          ? `Balance: ${formatProxyPoints(proxyRemainingPoints)} · 1 pt = 1 foreign visit`
+                          ? `Balance: ${formatProxyDataSize(proxyRemainingBytes)} · Foreign IP visits`
                           : isTrialEligible
                             ? `${MULTI5_TRIAL_DAYS}-Day Free Trial · then ৳${MULTI5_PRICE_BDT}/${MULTI5_SUBSCRIPTION_DAYS}d`
                             : `৳${MULTI5_PRICE_BDT} · ${MULTI5_SUBSCRIPTION_DAYS} Days`}
@@ -443,7 +443,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                   {pendingRequest.planId === 'credits_100' || pendingRequest.planId === 'credits_200'
                     ? `আপনার ${pendingRequest.amountBdt} টাকা (${getPaymentPlanMeta(pendingRequest.planId).title}) পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার আইডিতে ${getPaymentPlanMeta(pendingRequest.planId).creditsAmount} ক্রেডিট যুক্ত হবে।`
                     : isProxyPlanId(pendingRequest.planId)
-                      ? `আপনার ${pendingRequest.amountBdt} টাকা (${getPaymentPlanMeta(pendingRequest.planId).proxyPointsAmount} Proxy Points) পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার অ্যাকাউন্টে পয়েন্ট যোগ হবে।`
+                      ? `আপনার ${pendingRequest.amountBdt} টাকা (${getPaymentPlanMeta(pendingRequest.planId).proxyMbAmount} MB Proxy Data) পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার অ্যাকাউন্টে MB যোগ হবে।`
                       : 'আপনার ৫০ টাকা পেমেন্ট রিকোয়েস্ট অ্যাডমিন যাচাইয়ের জন্য Pending অবস্থায় আছে। Approve হওয়ার সাথে সাথে আপনার অ্যাকাউন্টে Multi (5) স্বয়ংক্রিয়ভাবে Active হবে।'}
                 </p>
                 <div className="mt-3 grid grid-cols-2 gap-2 border-t border-white/10 pt-3 text-xs">
@@ -574,14 +574,14 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 </div>
               )}
 
-              {/* Proxy Points Pack Switcher */}
+              {/* Proxy Data Pack Switcher */}
               {isProxyCheckout && (
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-slate-200">
-                    Select Proxy Points Package
+                    Select Proxy Data Package
                   </label>
                   <div className="grid grid-cols-3 gap-2">
-                    {PROXY_POINT_PACKS.map((pack) => {
+                    {PROXY_DATA_PACKS.map((pack) => {
                       const active = selectedPlanId === pack.planId;
                       return (
                         <button
@@ -595,7 +595,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                           }`}
                         >
                           <p className="font-mono-num text-xs font-extrabold text-[#00FF87]">
-                            {pack.pointsAmount} PTS
+                            {pack.mbAmount} MB
                           </p>
                           <p className="text-[11px] font-semibold text-slate-200">
                             ৳{pack.priceBdt}
@@ -615,7 +615,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                     {isCreditCheckout
                       ? `${planMeta.creditsAmount} visits`
                       : isProxyCheckout
-                        ? '1 Proxy Point = 1 Foreign IP visit'
+                        ? 'Foreign IP visits until MB runs out'
                         : '5 links at once'}
                   </p>
                 </div>
@@ -628,7 +628,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                     {isCreditCheckout
                       ? `${planMeta.creditsAmount} Credits`
                       : isProxyCheckout
-                        ? `${planMeta.proxyPointsAmount} PTS`
+                        ? `${planMeta.proxyMbAmount} MB`
                         : `${MULTI5_SUBSCRIPTION_DAYS} Days`}
                   </p>
                 </div>

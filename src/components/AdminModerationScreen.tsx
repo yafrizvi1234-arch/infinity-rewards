@@ -1033,14 +1033,14 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                     ? '100 Credits'
                     : req.planId === 'credits_200'
                       ? '200 Credits'
-                      : req.planId === 'proxy_100pts' || req.planId === 'proxy_200mb'
-                        ? '100 Proxy PTS'
-                        : req.planId === 'proxy_250pts' || req.planId === 'proxy_500mb'
-                          ? '250 Proxy PTS'
-                          : req.planId === 'proxy_400pts' || req.planId === 'proxy_800mb'
-                            ? '400 Proxy PTS'
+                      : req.planId === 'proxy_200mb' || req.planId === 'proxy_100pts'
+                        ? '200 MB Proxy'
+                        : req.planId === 'proxy_500mb' || req.planId === 'proxy_250pts'
+                          ? '500 MB Proxy'
+                          : req.planId === 'proxy_800mb' || req.planId === 'proxy_400pts'
+                            ? '800 MB Proxy'
                             : req.planId === 'proxy_unlock'
-                              ? 'Proxy Points'
+                              ? 'Proxy Data'
                               : 'Multi 5';
 
                 return (
@@ -1226,7 +1226,7 @@ export const AdminModerationScreen: React.FC<AdminModerationScreenProps> = ({
                                 >
                                   <XCircle className="h-3.5 w-3.5" />
                                   <span>
-                                    {isProxyReq ? 'Revoke Proxy Points' : 'Revoke Multi (5)'}
+                                    {isProxyReq ? 'Revoke Proxy Data' : 'Revoke Multi (5)'}
                                   </span>
                                 </button>
                               )}

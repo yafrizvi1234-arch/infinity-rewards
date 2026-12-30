@@ -1078,7 +1078,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                                   </span>
                                 </div>
                                 <p className="truncate text-[10px] text-slate-400">
-                                  Owner has 0 Proxy Points · Loading on your real BD IP
+                                  Owner has 0 MB Proxy Data · Loading on your real BD IP
                                 </p>
                               </div>
                             </div>
@@ -1206,7 +1206,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                   <ShieldCheck className="h-3 w-3 shrink-0 text-[#00FF87]" />
                   <span className="truncate">
                     {focusedItem?.isCommunityLink && !focusedItem?.managedLink?.ownerProxyUnlocked
-                      ? 'BD Direct Mode · Real visitor IP (0 Proxy Points on owner)'
+                      ? 'BD Direct Mode · Real visitor IP (0 MB Proxy Data on owner)'
                       : 'Rotating Residential Proxy · No client IP leak'}
                     {focusedItem?.targetGeos && focusedItem.targetGeos.length > 0 && focusedItem?.managedLink?.ownerProxyUnlocked ? ` · GEO: ${focusedItem.targetGeos.slice(0, 4).join('/')}` : ''}
                     {visitorGeoCode && visitorGeoCode !== 'XX' ? ` (You: ${visitorGeoCode})` : ''}

@@ -62,57 +62,57 @@ export const MULTI5_PRICE_BDT = 50;
 export const MULTI5_CONCURRENT_LINKS = 5;
 export const PROXY_UNLOCK_PLAN_ID = 'proxy_unlock' as const;
 
-export type ProxyPointPlanId = 'proxy_100pts' | 'proxy_250pts' | 'proxy_400pts';
-export type ProxyDataPlanId = ProxyPointPlanId | 'proxy_200mb' | 'proxy_500mb' | 'proxy_800mb';
+export type ProxyDataPlanId = 'proxy_200mb' | 'proxy_500mb' | 'proxy_800mb';
+export type ProxyPointPlanId = ProxyDataPlanId | 'proxy_100pts' | 'proxy_250pts' | 'proxy_400pts';
 
-export const PROXY_POINT_PACKS: Array<{
-  planId: ProxyPointPlanId;
-  pointsAmount: number;
+export const PROXY_DATA_PACKS: Array<{
+  planId: ProxyDataPlanId;
+  mbAmount: number;
   priceBdt: number;
   banglaPrice: string;
   title: string;
   subtitle: string;
 }> = [
   {
-    planId: 'proxy_100pts',
-    pointsAmount: 100,
+    planId: 'proxy_200mb',
+    mbAmount: 200,
     priceBdt: 50,
     banglaPrice: '৫০ টাকা',
-    title: '100 Proxy Points',
-    subtitle: '100 foreign IP visits (1 pt = 1 visit)',
+    title: '200 MB Proxy Data',
+    subtitle: 'Starter pack · Foreign IP visits',
   },
   {
-    planId: 'proxy_250pts',
-    pointsAmount: 250,
+    planId: 'proxy_500mb',
+    mbAmount: 500,
     priceBdt: 100,
     banglaPrice: '১০০ টাকা',
-    title: '250 Proxy Points',
-    subtitle: '250 foreign IP visits (Best value)',
+    title: '500 MB Proxy Data',
+    subtitle: 'Best value · Foreign IP visits',
   },
   {
-    planId: 'proxy_400pts',
-    pointsAmount: 400,
+    planId: 'proxy_800mb',
+    mbAmount: 800,
     priceBdt: 150,
     banglaPrice: '১৫০ টাকা',
-    title: '400 Proxy Points',
-    subtitle: '400 foreign IP visits (Power pack)',
+    title: '800 MB Proxy Data',
+    subtitle: 'Power pack · Foreign IP visits',
   },
 ];
 
-// Kept for backward compatibility with older imports
-export const PROXY_DATA_PACKS = PROXY_POINT_PACKS.map((p) => ({
+// Kept for backward compatibility
+export const PROXY_POINT_PACKS = PROXY_DATA_PACKS.map((p) => ({
   ...p,
-  mbAmount: p.pointsAmount,
+  pointsAmount: p.mbAmount,
 }));
 
 export function isProxyPlanId(planId?: PaymentPlanId | string | null): boolean {
   return (
-    planId === 'proxy_100pts' ||
-    planId === 'proxy_250pts' ||
-    planId === 'proxy_400pts' ||
     planId === 'proxy_200mb' ||
     planId === 'proxy_500mb' ||
     planId === 'proxy_800mb' ||
+    planId === 'proxy_100pts' ||
+    planId === 'proxy_250pts' ||
+    planId === 'proxy_400pts' ||
     planId === 'proxy_unlock'
   );
 }
@@ -146,7 +146,7 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
   isCreditPack: boolean;
   isProxyPack: boolean;
 } {
-  const proxyPack = PROXY_POINT_PACKS.find((p) => p.planId === planId);
+  const proxyPack = PROXY_DATA_PACKS.find((p) => p.planId === planId);
   if (proxyPack) {
     return {
       planId: proxyPack.planId,
@@ -154,16 +154,16 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
       priceBdt: proxyPack.priceBdt,
       banglaPrice: proxyPack.banglaPrice,
       creditsAmount: 0,
-      proxyPointsAmount: proxyPack.pointsAmount,
-      proxyMbAmount: 0,
+      proxyPointsAmount: 0,
+      proxyMbAmount: proxyPack.mbAmount,
       isCreditPack: false,
       isProxyPack: true,
     };
   }
-  if (planId === 'proxy_200mb') {
+  if (planId === 'proxy_100pts') {
     return {
-      planId: 'proxy_200mb',
-      title: '100 Proxy Points (Legacy 200 MB)',
+      planId: 'proxy_100pts',
+      title: '200 MB Proxy Data',
       priceBdt: 50,
       banglaPrice: '৫০ টাকা',
       creditsAmount: 0,
@@ -173,10 +173,10 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
       isProxyPack: true,
     };
   }
-  if (planId === 'proxy_500mb') {
+  if (planId === 'proxy_250pts') {
     return {
-      planId: 'proxy_500mb',
-      title: '250 Proxy Points (Legacy 500 MB)',
+      planId: 'proxy_250pts',
+      title: '500 MB Proxy Data',
       priceBdt: 100,
       banglaPrice: '১০০ টাকা',
       creditsAmount: 0,
@@ -186,10 +186,10 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
       isProxyPack: true,
     };
   }
-  if (planId === 'proxy_800mb') {
+  if (planId === 'proxy_400pts') {
     return {
-      planId: 'proxy_800mb',
-      title: '400 Proxy Points (Legacy 800 MB)',
+      planId: 'proxy_400pts',
+      title: '800 MB Proxy Data',
       priceBdt: 150,
       banglaPrice: '১৫০ টাকা',
       creditsAmount: 0,
@@ -202,11 +202,11 @@ export function getPaymentPlanMeta(planId?: PaymentPlanId | null): {
   if (planId === 'proxy_unlock') {
     return {
       planId: 'proxy_unlock',
-      title: '250 Proxy Points (Legacy)',
+      title: 'Proxy Data · 500 MB (Legacy)',
       priceBdt: 90,
       banglaPrice: '৯০ টাকা',
       creditsAmount: 0,
-      proxyPointsAmount: 250,
+      proxyPointsAmount: 0,
       proxyMbAmount: 500,
       isCreditPack: false,
       isProxyPack: true,

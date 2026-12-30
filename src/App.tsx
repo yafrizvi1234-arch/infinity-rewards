@@ -1325,14 +1325,14 @@ export default function App() {
       setToastMessage('100 Credits (50 BDT) payment request submitted for admin approval');
     } else if (payload.planId === 'credits_200') {
       setToastMessage('200 Credits (100 BDT) payment request submitted for admin approval');
-    } else if (payload.planId === 'proxy_100pts' || payload.planId === 'proxy_200mb') {
-      setToastMessage('100 Proxy Points (50 BDT) payment submitted for admin approval');
-    } else if (payload.planId === 'proxy_250pts' || payload.planId === 'proxy_500mb') {
-      setToastMessage('250 Proxy Points (100 BDT) payment submitted for admin approval');
-    } else if (payload.planId === 'proxy_400pts' || payload.planId === 'proxy_800mb') {
-      setToastMessage('400 Proxy Points (150 BDT) payment submitted for admin approval');
+    } else if (payload.planId === 'proxy_200mb' || payload.planId === 'proxy_100pts') {
+      setToastMessage('200 MB Proxy Data (50 BDT) payment submitted for admin approval');
+    } else if (payload.planId === 'proxy_500mb' || payload.planId === 'proxy_250pts') {
+      setToastMessage('500 MB Proxy Data (100 BDT) payment submitted for admin approval');
+    } else if (payload.planId === 'proxy_800mb' || payload.planId === 'proxy_400pts') {
+      setToastMessage('800 MB Proxy Data (150 BDT) payment submitted for admin approval');
     } else if (payload.planId === 'proxy_unlock') {
-      setToastMessage('Proxy Points payment request submitted for admin approval');
+      setToastMessage('Proxy Data payment request submitted for admin approval');
     } else {
       setToastMessage('Multi (5) payment request submitted for admin approval');
     }
@@ -1365,14 +1365,14 @@ export default function App() {
           request.creditsAmount ?? (request.planId === 'credits_200' ? 200 : 100);
         setToastMessage(`Approved & added ${creditsAdded} credits for ${request.userName}`);
       } else if (isProxyPlanId(request.planId)) {
-        const ptsAdded =
-          request.proxyPointsAmount ??
-          (request.planId === 'proxy_400pts' || request.planId === 'proxy_800mb'
-            ? 400
-            : request.planId === 'proxy_100pts' || request.planId === 'proxy_200mb'
-              ? 100
-              : 250);
-        setToastMessage(`Approved & added ${ptsAdded} Proxy Points for ${request.userName}`);
+        const mbAdded =
+          request.proxyMbAmount ??
+          (request.planId === 'proxy_800mb' || request.planId === 'proxy_400pts'
+            ? 800
+            : request.planId === 'proxy_200mb' || request.planId === 'proxy_100pts'
+              ? 200
+              : 500);
+        setToastMessage(`Approved & added ${mbAdded} MB Proxy Data for ${request.userName}`);
       } else {
         setToastMessage(`Multi (5) approved & activated for ${request.userName}`);
       }
