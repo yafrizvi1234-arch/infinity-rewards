@@ -38,29 +38,65 @@ export async function apiRequest<T>(
   const token = await getVerifiedBearerToken();
   const targetUrl = resolveApiEndpoint(endpoint);
   const method = options.method || 'GET';
+  const maxAttempts = method === 'GET' ? 4 : 1;
+  const retryDelaysMs = [1500, 3000, 5000];
 
-  const res = await fetch(targetUrl, {
-    method,
-    headers: {
-      Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    ...(options.body ? { body: JSON.stringify(options.body) } : {}),
-  });
+  let lastError: Error | null = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(targetUrl, {
+        method,
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Bearer ${token}`,
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+      });
+    } catch (err) {
+      lastError =
+        err instanceof Error
+          ? err
+          : new Error('Unable to reach the application server right now.');
+      if (attempt < maxAttempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt] ?? 3000));
+        continue;
+      }
+      throw lastError;
+    }
 
-  const contentType = res.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    throw new Error(
-      'Unable to reach the application server right now. Please refresh or check your connection.'
-    );
+    const contentType = res.headers.get('content-type') || '';
+    const isGatewayRetryable =
+      res.status === 502 || res.status === 503 || res.status === 504;
+
+    if (!contentType.includes('application/json')) {
+      lastError = new Error(
+        'Server is waking up or temporarily unavailable. Please wait a moment and try again.'
+      );
+      if (attempt < maxAttempts - 1 && (isGatewayRetryable || !res.ok)) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt] ?? 3000));
+        continue;
+      }
+      throw lastError;
+    }
+
+    const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+    if (!res.ok) {
+      lastError = new Error(data.error || `Request failed (${res.status})`);
+      if (attempt < maxAttempts - 1 && isGatewayRetryable) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt] ?? 3000));
+        continue;
+      }
+      throw lastError;
+    }
+    return data;
   }
 
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
-  }
-  return data;
+  throw (
+    lastError ||
+    new Error('Unable to reach the application server right now. Please try again.')
+  );
 }
 
 export type SyncTopic =

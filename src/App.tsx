@@ -214,9 +214,11 @@ function loadUserUiCache(
       };
     }
     const parsed = JSON.parse(raw) as Partial<CachedUiPrefs>;
-    const activeScreen = VALID_SCREENS.includes(parsed.activeScreen as MainScreen)
+    const rawScreen = VALID_SCREENS.includes(parsed.activeScreen as MainScreen)
       ? (parsed.activeScreen as MainScreen)
       : 'home';
+    // Never boot straight onto 'admin' before async role verification resolves (avoids blank screen).
+    const activeScreen: MainScreen = rawScreen === 'admin' ? 'home' : rawScreen;
     const visitTab: VisitTab =
       parsed.visitTab === 'website' || parsed.visitTab === 'smartlink'
         ? parsed.visitTab
@@ -2437,23 +2439,49 @@ export default function App() {
                 />
               )}
 
-              {state.activeScreen === 'admin' && isAdmin && (
-                <AdminModerationScreen
-                  allLinks={adminAllLinks}
-                  reports={adminReports}
-                  moderationLogs={adminModerationLogs}
-                  paymentRequests={adminPaymentRequests}
-                  paymentConfig={paymentConfig}
-                  isSuperAdmin={isSuperAdmin}
-                  onBack={() => navigateTo('home')}
-                  onModerateLink={handleModerateLink}
-                  onRemoveLink={handleAdminRemoveLink}
-                  onResolveReport={handleResolveReport}
-                  onReviewPaymentRequest={handleReviewPaymentRequest}
-                  onRevokeMultiPayment={handleRevokeMultiPayment}
-                  onUpdatePaymentNumbers={handleUpdatePaymentNumbers}
-                />
-              )}
+              {state.activeScreen === 'admin' &&
+                (isAdmin ? (
+                  <AdminModerationScreen
+                    allLinks={adminAllLinks}
+                    reports={adminReports}
+                    moderationLogs={adminModerationLogs}
+                    paymentRequests={adminPaymentRequests}
+                    paymentConfig={paymentConfig}
+                    isSuperAdmin={isSuperAdmin}
+                    onBack={() => navigateTo('home')}
+                    onModerateLink={handleModerateLink}
+                    onRemoveLink={handleAdminRemoveLink}
+                    onResolveReport={handleResolveReport}
+                    onReviewPaymentRequest={handleReviewPaymentRequest}
+                    onRevokeMultiPayment={handleRevokeMultiPayment}
+                    onUpdatePaymentNumbers={handleUpdatePaymentNumbers}
+                  />
+                ) : (
+                  <div className="neon-card-cyan flex flex-col items-center justify-center gap-3 rounded-2xl px-5 py-10 text-center">
+                    <RefreshCw
+                      className={`h-6 w-6 text-[#00F5FF] ${
+                        !adminCheckResolved ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <p className="font-display text-sm font-bold text-white">
+                      {!adminCheckResolved
+                        ? 'সার্ভার চালু হচ্ছে ও অ্যাডমিন অ্যাক্সেস যাচাই হচ্ছে...'
+                        : 'অ্যাডমিন প্যানেল অ্যাক্সেস পাওয়া যায়নি'}
+                    </p>
+                    <p className="max-w-xs text-xs text-slate-400">
+                      {!adminCheckResolved
+                        ? 'কয়েক সেকেন্ড অপেক্ষা করুন অথবা Home স্ক্রিনে ফিরে যান।'
+                        : 'অনুগ্রহ করে Home স্ক্রিনে ফিরে গিয়ে আবার চেষ্টা করুন।'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('home')}
+                      className="neon-btn-emerald min-h-[38px] rounded-xl px-4 py-1.5 text-xs font-bold"
+                    >
+                      Home-এ ফিরে যান
+                    </button>
+                  </div>
+                ))}
 
               {state.activeScreen === 'leaderboard' && (
                 <LeaderboardScreen
