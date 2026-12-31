@@ -1937,38 +1937,23 @@ export default function App() {
     }
   };
 
-  // Deduplicated Approved Links in Active Tab:
+  // Deduplicated Approved Links:
   // Strict Mutual Exchange Ring:
   // - NEVER include the current user's own links (A sees B,C,D...; B sees A,C,D...; C sees A,B,D...)
-  // - Interleave fairly across distinct owners (one link per member per round) so every new & existing member gets visited.
-  const { linksInActiveTab, ownLiveLinksInTab, otherContributorsCount } = useMemo(() => {
-    const seenIds = new Set<string>();
-    const seenKeys = new Set<string>();
+  // - Interleave fairly across distinct owners (one link per member per round)
+  // - Build BOTH tab-filtered preview AND combined (Smartlink/Ad + Website) auto-visit queue
+  const {
+    linksInActiveTab,
+    ownLiveLinksInTab,
+    otherContributorsCount,
+    allCombinedLinks,
+  } = useMemo(() => {
     const currentUid = authUser?.uid;
-    const ownLive: ManagedLink[] = [];
-    const bucketsByOwner = new Map<string, ManagedLink[]>();
-
     const visitsByUid = new Map<string, number>();
     for (const profile of publicProfiles) {
       visitsByUid.set(profile.uid, profile.totalVisits ?? 0);
     }
 
-    for (const item of approvedLinks) {
-      if (item.type !== state.visitTab) continue;
-      if (seenIds.has(item.id) || (item.urlKey && seenKeys.has(item.urlKey))) continue;
-      seenIds.add(item.id);
-      if (item.urlKey) seenKeys.add(item.urlKey);
-
-      if (currentUid && item.ownerId === currentUid) {
-        ownLive.push(item);
-      } else {
-        const list = bucketsByOwner.get(item.ownerId) ?? [];
-        list.push(item);
-        bucketsByOwner.set(item.ownerId, list);
-      }
-    }
-
-    // Order each member's links prioritizing GEO match / Tier-1 targets, then newest-first
     const visitorAlias =
       visitorGeoCode === 'GB'
         ? 'UK'
@@ -1997,50 +1982,96 @@ export default function App() {
       return geos.includes('GLOBAL') ? 1 : 0;
     };
 
-    const ownerBuckets = Array.from(bucketsByOwner.entries()).map(([ownerId, items]) => {
-      items.sort((a, b) => {
+    const alternateTypes = (items: ManagedLink[], preferType: VisitTab): ManagedLink[] => {
+      const sorted = [...items].sort((a, b) => {
         const diff = getGeoPriority(b) - getGeoPriority(a);
         if (diff !== 0) return diff;
         return b.updatedAtMs - a.updatedAtMs;
       });
-      return {
-        ownerId,
-        contributorVisits: visitsByUid.get(ownerId) ?? 0,
-        topGeoPriority: items[0] ? getGeoPriority(items[0]) : 0,
-        latestUpdateMs: items[0]?.updatedAtMs ?? 0,
-        items,
-      };
-    });
-
-    ownerBuckets.sort((a, b) => {
-      if (a.contributorVisits !== b.contributorVisits) {
-        return b.contributorVisits - a.contributorVisits;
+      const firstBucket = sorted.filter((l) => l.type === preferType);
+      const secondBucket = sorted.filter((l) => l.type !== preferType);
+      const mixed: ManagedLink[] = [];
+      const maxLen = Math.max(firstBucket.length, secondBucket.length);
+      for (let i = 0; i < maxLen; i++) {
+        if (i < firstBucket.length) mixed.push(firstBucket[i]);
+        if (i < secondBucket.length) mixed.push(secondBucket[i]);
       }
-      if (a.topGeoPriority !== b.topGeoPriority) {
-        return b.topGeoPriority - a.topGeoPriority;
-      }
-      return b.latestUpdateMs - a.latestUpdateMs;
-    });
+      return mixed;
+    };
 
-    // Interleave round-robin: Member1[0], Member2[0], Member3[0] ... then round 2
-    const interleaved: ManagedLink[] = [];
-    let round = 0;
-    let addedInRound = true;
-    while (addedInRound) {
-      addedInRound = false;
-      for (const bucket of ownerBuckets) {
-        if (round < bucket.items.length) {
-          interleaved.push(bucket.items[round]);
-          addedInRound = true;
+    const buildRing = (filterTab: VisitTab | null) => {
+      const seenIds = new Set<string>();
+      const seenKeys = new Set<string>();
+      const ownLive: ManagedLink[] = [];
+      const bucketsByOwner = new Map<string, ManagedLink[]>();
+
+      for (const item of approvedLinks) {
+        if (filterTab && item.type !== filterTab) continue;
+        if (seenIds.has(item.id) || (item.urlKey && seenKeys.has(item.urlKey))) continue;
+        seenIds.add(item.id);
+        if (item.urlKey) seenKeys.add(item.urlKey);
+
+        if (currentUid && item.ownerId === currentUid) {
+          ownLive.push(item);
+        } else {
+          const list = bucketsByOwner.get(item.ownerId) ?? [];
+          list.push(item);
+          bucketsByOwner.set(item.ownerId, list);
         }
       }
-      round += 1;
-    }
+
+      const ownerBuckets = Array.from(bucketsByOwner.entries()).map(([ownerId, items]) => {
+        const ordered = filterTab
+          ? [...items].sort((a, b) => {
+              const diff = getGeoPriority(b) - getGeoPriority(a);
+              if (diff !== 0) return diff;
+              return b.updatedAtMs - a.updatedAtMs;
+            })
+          : alternateTypes(items, state.visitTab);
+        return {
+          ownerId,
+          contributorVisits: visitsByUid.get(ownerId) ?? 0,
+          topGeoPriority: ordered[0] ? getGeoPriority(ordered[0]) : 0,
+          latestUpdateMs: ordered[0]?.updatedAtMs ?? 0,
+          items: ordered,
+        };
+      });
+
+      ownerBuckets.sort((a, b) => {
+        if (a.contributorVisits !== b.contributorVisits) {
+          return b.contributorVisits - a.contributorVisits;
+        }
+        if (a.topGeoPriority !== b.topGeoPriority) {
+          return b.topGeoPriority - a.topGeoPriority;
+        }
+        return b.latestUpdateMs - a.latestUpdateMs;
+      });
+
+      const interleaved: ManagedLink[] = [];
+      let round = 0;
+      let addedInRound = true;
+      while (addedInRound) {
+        addedInRound = false;
+        for (const bucket of ownerBuckets) {
+          if (round < bucket.items.length) {
+            interleaved.push(bucket.items[round]);
+            addedInRound = true;
+          }
+        }
+        round += 1;
+      }
+
+      return { interleaved, ownLive, contributors: ownerBuckets.length };
+    };
+
+    const tabRing = buildRing(state.visitTab);
+    const combinedRing = buildRing(null);
 
     return {
-      linksInActiveTab: interleaved,
-      ownLiveLinksInTab: ownLive,
-      otherContributorsCount: ownerBuckets.length,
+      linksInActiveTab: tabRing.interleaved,
+      ownLiveLinksInTab: tabRing.ownLive,
+      otherContributorsCount: tabRing.contributors,
+      allCombinedLinks: combinedRing.interleaved,
     };
   }, [approvedLinks, authUser?.uid, publicProfiles, state.visitTab, visitorGeoCode]);
 
@@ -2050,14 +2081,33 @@ export default function App() {
     [removedQueueIds, state.visitTab]
   );
 
+  const allRemovedSet = useMemo(
+    () =>
+      new Set([
+        ...(removedQueueIds.smartlink || []),
+        ...(removedQueueIds.website || []),
+      ]),
+    [removedQueueIds]
+  );
+
   const queueLinks = useMemo(
     () => linksInActiveTab.filter((item) => !removedSet.has(item.id)),
     [linksInActiveTab, removedSet]
   );
 
+  const combinedQueueLinks = useMemo(
+    () => allCombinedLinks.filter((item) => !allRemovedSet.has(item.id)),
+    [allCombinedLinks, allRemovedSet]
+  );
+
   const availableLinks = useMemo(
     () => queueLinks.filter((item) => (state.cooldowns[item.id] ?? 0) <= nowMs),
     [queueLinks, state.cooldowns, nowMs]
+  );
+
+  const combinedAvailableLinks = useMemo(
+    () => combinedQueueLinks.filter((item) => (state.cooldowns[item.id] ?? 0) <= nowMs),
+    [combinedQueueLinks, state.cooldowns, nowMs]
   );
 
   const activeCooldownCount = useMemo(
@@ -2087,9 +2137,10 @@ export default function App() {
     return cooling[0] ?? null;
   }, [queueLinks, state.cooldowns, nowMs]);
 
+  // Both Single Visit and Multi (5) draw from BOTH Ads (Smartlinks) and Websites
   const communityQueueItems: AutoVisitQueueItem[] = useMemo(
     () =>
-      queueLinks
+      combinedQueueLinks
         .filter((item) => item.ownerId !== authUser?.uid)
         .map((item) => ({
           id: item.id,
@@ -2103,7 +2154,7 @@ export default function App() {
           isCommunityLink: true,
           managedLink: item,
         })),
-    [authUser?.uid, queueLinks]
+    [authUser?.uid, combinedQueueLinks]
   );
 
   const activeDockLinks = useMemo(
@@ -2333,6 +2384,7 @@ export default function App() {
                   hasPendingMultiPayment={hasPendingMultiPayment}
                   queueLinks={queueLinks}
                   availableLinks={availableLinks}
+                  combinedAvailableLinks={combinedAvailableLinks}
                   totalLinksInTab={linksInActiveTab.length}
                   ownLiveLinksCount={ownLiveLinksInTab.length}
                   otherContributorsCount={otherContributorsCount}

@@ -67,6 +67,7 @@ interface HomeDashboardProps {
   hasPendingMultiPayment: boolean;
   queueLinks: ManagedLink[];
   availableLinks: ManagedLink[];
+  combinedAvailableLinks?: ManagedLink[];
   totalLinksInTab: number;
   ownLiveLinksCount?: number;
   otherContributorsCount?: number;
@@ -146,6 +147,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   hasPendingMultiPayment,
   queueLinks,
   availableLinks,
+  combinedAvailableLinks,
   totalLinksInTab,
   ownLiveLinksCount = 0,
   otherContributorsCount = 0,
@@ -302,9 +304,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     [multiBatchIds]
   );
 
-  // Strict 1-owner-per-slot Multi (5) batch: max 1 link per unique ownerId per batch
+  // Combined pool (Ads/Smartlinks + Websites) for both Single Visit and Multi (5)
+  const exchangePool = combinedAvailableLinks ?? availableLinks;
+
+  // Strict 1-owner-per-slot Multi (5) batch: max 1 link per unique ownerId per batch,
+  // alternating Ads (Smartlink) and Website links across unique owners
   const multiBatchLinks = useMemo(() => {
-    const availableById = new Map(availableLinks.map((l) => [l.id, l]));
+    const availableById = new Map(exchangePool.map((l) => [l.id, l]));
     const picked: ManagedLink[] = [];
     const usedIds = new Set<string>();
     const usedOwners = new Set<string>();
@@ -322,21 +328,35 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       tryPick(availableById.get(id));
     }
 
-    for (const candidate of availableLinks) {
+    // Prioritize picking a mix of both smartlinks (ads) and websites first
+    const smartlinks = exchangePool.filter((l) => l.type === 'smartlink');
+    const websites = exchangePool.filter((l) => l.type === 'website');
+    const maxLen = Math.max(smartlinks.length, websites.length);
+    for (let i = 0; i < maxLen && picked.length < 5; i++) {
+      if (visitTab === 'smartlink') {
+        tryPick(smartlinks[i]);
+        tryPick(websites[i]);
+      } else {
+        tryPick(websites[i]);
+        tryPick(smartlinks[i]);
+      }
+    }
+
+    for (const candidate of exchangePool) {
       if (picked.length >= 5) break;
       tryPick(candidate);
     }
 
     return picked;
-  }, [availableLinks, multiBatchIds]);
+  }, [exchangePool, multiBatchIds, visitTab]);
 
   const availableDistinctOwnersCount = useMemo(() => {
     const owners = new Set<string>();
-    for (const link of availableLinks) {
+    for (const link of exchangePool) {
       owners.add(link.ownerId);
     }
     return owners.size;
-  }, [availableLinks]);
+  }, [exchangePool]);
 
   const toggleMultiBatchSelection = (linkId: string) => {
     if (isMulti5Active && visitMode !== 'multi') {
@@ -783,7 +803,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                         className="neon-btn-primary flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-bold"
                       >
                         <Play className="h-4 w-4" />
-                        <span>Start Multi ({multiBatchLinks.length})</span>
+                        <span>Start Multi ({multiBatchLinks.length}) · Ads + Web</span>
                       </button>
 
                       {availableDistinctOwnersCount < 5 && (
@@ -812,7 +832,16 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                                   )}
                                 </p>
                                 <p className="truncate text-[11px] text-slate-400">
-                                  {batchItem.ownerName} · {batchItem.domain}
+                                  <span
+                                    className={
+                                      batchItem.type === 'website'
+                                        ? 'font-semibold text-[#00FF87]'
+                                        : 'font-semibold text-[#00F5FF]'
+                                    }
+                                  >
+                                    {batchItem.type === 'website' ? 'Web' : 'Ad'}
+                                  </span>{' '}
+                                  · {batchItem.ownerName} · {batchItem.domain}
                                   {batchItem.targetGeos && batchItem.targetGeos.length > 0
                                     ? ` · ${batchItem.targetGeos.slice(0, 3).join('/')}`
                                     : ''}
@@ -840,17 +869,14 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </div>
           ) : (
             <div className="mt-4 space-y-2">
-              {nextUpLink ? (
+              {nextUpLink || exchangePool.length > 0 ? (
                 <button
                   type="button"
-                  onClick={() => onStartAutoVisit(nextUpLink.id)}
+                  onClick={() => onStartAutoVisit((nextUpLink ?? exchangePool[0]).id)}
                   className="neon-btn-primary flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl px-6 py-3 text-sm font-bold"
                 >
                   <Play className="h-4 w-4" />
-                  <span>
-                    Auto Visit All {visitTab === 'smartlink' ? 'Smartlinks' : 'Websites'} (
-                    {availableLinks.length})
-                  </span>
+                  <span>Auto Visit Ads + Web ({exchangePool.length})</span>
                 </button>
               ) : totalLinksInTab === 0 ? (
                 <div className="space-y-2.5 rounded-2xl border border-[#00F5FF]/25 bg-[#060B20]/70 p-3.5 text-xs text-slate-300">
