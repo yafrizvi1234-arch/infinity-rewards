@@ -7,6 +7,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { sql } from 'drizzle-orm';
 import * as repo from './src/db/repository.ts';
 import { db } from './src/db/index.ts';
+import { validateAndNormalizeUrl } from './src/utils/urlValidator.ts';
 import {
   ADMIN_EMAIL,
   type AuthRequest,
@@ -1430,6 +1431,144 @@ export function createApp() {
       res.json({ visits });
     } catch (error) {
       handleRouteError(res, error, 'Failed to load visit history.');
+    }
+  });
+
+  const FRAME_CHECK_TTL_MS = 30 * 60 * 1000;
+  const FRAME_CHECK_MAX_CACHE = 500;
+  const frameCheckCache = new Map<
+    string,
+    { embeddable: boolean; reason: string; expiresAt: number }
+  >();
+  const KNOWN_FRAME_BLOCKED_HOST_RE =
+    /(effectivegatecpm|profitableratecpm|highperformanceformat|topcreativeformat|effectivecpm|highrevenuegate|profitabledisplaynetwork|cpmrevenue|adsterra)\./i;
+
+  function evaluateFrameHeaders(headers: Headers): { blocked: boolean; reason: string } {
+    const xfo = (headers.get('x-frame-options') || '').toLowerCase().trim();
+    if (xfo.includes('deny') || xfo.includes('sameorigin')) {
+      return { blocked: true, reason: `x-frame-options: ${xfo.slice(0, 32)}` };
+    }
+    const csp = headers.get('content-security-policy') || '';
+    if (csp) {
+      const match = csp.match(/frame-ancestors\s+([^;]+)/i);
+      if (match && match[1]) {
+        const val = match[1].toLowerCase().trim();
+        // Only treat wildcard * as universally embeddable
+        const tokens = val.split(/\s+/);
+        if (!tokens.includes('*')) {
+          return { blocked: true, reason: `csp frame-ancestors: ${val.slice(0, 40)}` };
+        }
+      }
+    }
+    return { blocked: false, reason: 'headers-allow-frame' };
+  }
+
+  app.get('/api/links/frame-check', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+      const initialCheck = validateAndNormalizeUrl(rawUrl);
+      if (!initialCheck.valid || !initialCheck.url || !initialCheck.normalizedUrl) {
+        res.json({ ok: true, embeddable: false, reason: 'invalid-url' });
+        return;
+      }
+
+      const cacheKey = initialCheck.normalizedUrl;
+      const now = Date.now();
+      const cached = frameCheckCache.get(cacheKey);
+      if (cached && cached.expiresAt > now) {
+        res.json({ ok: true, embeddable: cached.embeddable, reason: cached.reason });
+        return;
+      }
+
+      let currentUrl = initialCheck.url;
+      let embeddable = true;
+      let reason = 'embeddable';
+
+      if (KNOWN_FRAME_BLOCKED_HOST_RE.test(initialCheck.domain || '')) {
+        embeddable = false;
+        reason = 'ad-network-direct-link';
+      } else {
+        for (let hop = 0; hop < 3; hop++) {
+          const hopCheck = validateAndNormalizeUrl(currentUrl);
+          if (!hopCheck.valid || !hopCheck.url) {
+            embeddable = false;
+            reason = 'blocked-redirect';
+            break;
+          }
+          if (KNOWN_FRAME_BLOCKED_HOST_RE.test(hopCheck.domain || '')) {
+            embeddable = false;
+            reason = 'ad-network-redirect';
+            break;
+          }
+
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 3500);
+          try {
+            let resp = await fetch(hopCheck.url, {
+              method: 'HEAD',
+              redirect: 'manual',
+              signal: controller.signal,
+              headers: {
+                'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
+              },
+            });
+            if (resp.status === 405 || resp.status === 501 || resp.status === 403) {
+              resp = await fetch(hopCheck.url, {
+                method: 'GET',
+                redirect: 'manual',
+                signal: controller.signal,
+                headers: {
+                  'User-Agent':
+                    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
+                },
+              });
+              // Cancel body immediately to avoid downloading payload
+              void resp.body?.cancel().catch(() => {});
+            }
+
+            const headerVerdict = evaluateFrameHeaders(resp.headers);
+            if (headerVerdict.blocked) {
+              embeddable = false;
+              reason = headerVerdict.reason;
+              break;
+            }
+
+            if (resp.status >= 300 && resp.status < 400) {
+              const loc = resp.headers.get('location');
+              if (!loc) break;
+              try {
+                currentUrl = new URL(loc, hopCheck.url).toString();
+                continue;
+              } catch {
+                break;
+              }
+            }
+            break;
+          } catch {
+            // Network/timeout error probing target -> recommend real BD tab for reliability
+            embeddable = false;
+            reason = 'probe-unreachable';
+            break;
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+      }
+
+      if (frameCheckCache.size >= FRAME_CHECK_MAX_CACHE) {
+        const oldestKey = frameCheckCache.keys().next().value;
+        if (oldestKey) frameCheckCache.delete(oldestKey);
+      }
+      frameCheckCache.set(cacheKey, {
+        embeddable,
+        reason,
+        expiresAt: now + FRAME_CHECK_TTL_MS,
+      });
+
+      res.json({ ok: true, embeddable, reason });
+    } catch (error) {
+      handleRouteError(res, error, 'Failed to check frame embeddability.');
     }
   });
 

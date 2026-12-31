@@ -573,3 +573,31 @@ export function subscribeAdminModerationLogs(
     20000
   );
 }
+
+const clientFrameCheckCache = new Map<string, { embeddable: boolean; reason: string }>();
+
+export async function checkLinkFrameEmbeddable(
+  url: string
+): Promise<{ embeddable: boolean; reason: string }> {
+  const trimmed = (url || '').trim();
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return { embeddable: false, reason: 'invalid-url' };
+  }
+  const cached = clientFrameCheckCache.get(trimmed);
+  if (cached) return cached;
+
+  try {
+    const res = await apiRequest<{ ok: boolean; embeddable: boolean; reason?: string }>(
+      `/api/links/frame-check?url=${encodeURIComponent(trimmed)}`,
+      { method: 'GET' }
+    );
+    const verdict = {
+      embeddable: Boolean(res.embeddable),
+      reason: res.reason || (res.embeddable ? 'embeddable' : 'blocked'),
+    };
+    clientFrameCheckCache.set(trimmed, verdict);
+    return verdict;
+  } catch {
+    return { embeddable: false, reason: 'check-failed' };
+  }
+}
