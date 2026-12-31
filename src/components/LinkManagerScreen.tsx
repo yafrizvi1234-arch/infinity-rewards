@@ -16,7 +16,11 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
-import { checkDuplicateUrlKey, formatCooldownDuration } from '../services/linkService';
+import {
+  MAX_LINKS_PER_USER,
+  checkDuplicateUrlKey,
+  formatCooldownDuration,
+} from '../services/linkService';
 import {
   DEFAULT_TIER1_TARGET_GEOS,
   LINK_CATEGORIES,
@@ -201,6 +205,12 @@ export const LinkManagerScreen: React.FC<LinkManagerScreenProps> = ({
       setFormError(check.error || 'Please enter a valid URL.');
       return;
     }
+    if (!editingLink && myLinks.length >= MAX_LINKS_PER_USER) {
+      setFormError(
+        `সর্বোচ্চ ${MAX_LINKS_PER_USER}টি লিংক রাখা যাবে। নতুন লিংক যোগ করতে আগে একটি পুরোনো লিংক ডিলিট করুন।`
+      );
+      return;
+    }
     if (dupState.isDuplicate) {
       setFormError('Duplicate URL detected. This destination link already exists.');
       return;
@@ -317,7 +327,7 @@ export const LinkManagerScreen: React.FC<LinkManagerScreenProps> = ({
       >
         {(
           [
-            { id: 'submitted', label: `Links (${myLinks.length})` },
+            { id: 'submitted', label: `Links (${myLinks.length}/${MAX_LINKS_PER_USER})` },
             { id: 'add', label: editingLink ? 'Edit' : 'Add Link' },
             { id: 'history', label: `History (${myLinkVisits.length})` },
           ] as const
@@ -359,6 +369,19 @@ export const LinkManagerScreen: React.FC<LinkManagerScreenProps> = ({
             </button>
           )}
         </div>
+
+        {!editingLink && myLinks.length >= MAX_LINKS_PER_USER && (
+          <div
+            role="status"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-amber-400/40 bg-amber-500/12 px-3.5 py-2.5 text-xs text-amber-100"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+            <span>
+              সর্বোচ্চ {MAX_LINKS_PER_USER}টি লিংকের সীমা পূর্ণ হয়েছে ({myLinks.length}/
+              {MAX_LINKS_PER_USER})। নতুন লিংক যোগ করতে হলে আগে একটি পুরোনো লিংক ডিলিট করুন।
+            </span>
+          </div>
+        )}
 
         {formError && (
           <div
@@ -560,6 +583,7 @@ export const LinkManagerScreen: React.FC<LinkManagerScreenProps> = ({
                 isSubmitting ||
                 dupState.checking ||
                 dupState.isDuplicate ||
+                (!editingLink && myLinks.length >= MAX_LINKS_PER_USER) ||
                 (urlValidation !== null && !urlValidation.valid)
               }
               className="neon-btn-primary flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-5 py-2 text-xs font-bold disabled:opacity-50 sm:w-auto"

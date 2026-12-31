@@ -1042,7 +1042,7 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
                 className="min-h-[38px] w-full rounded-xl border border-white/15 bg-[#070B20] px-2.5 text-xs text-white focus:border-[#B84DFF] focus:outline-none"
               >
                 <option value="">
-                  All Placements ({backendStatus.placementsPreview.length})
+                  All Placements ({Math.min(backendStatus.placementsPreview.length, 20)}/20)
                 </option>
                 {backendStatus.placementsPreview.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -1392,8 +1392,13 @@ export const AdsterraScreen: React.FC<AdsterraScreenProps> = ({
 
                 <div className="rounded-2xl border border-white/10 bg-[#070B20]/75 p-4 space-y-2.5">
                   <h3 className="font-display text-sm font-bold text-[#C084FC]">
-                    All Placements / Ad Units ({backendStatus.placementsPreview.length})
+                    All Placements / Ad Units ({Math.min(backendStatus.placementsPreview.length, 20)}/20)
                   </h3>
+                  {backendStatus.placementsPreview.length >= 20 && (
+                    <p className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-100">
+                      Adsterra-তে ২০টির বেশি লিংক থাকলেও এখানে শুধু প্রথম ২০টি কানেক্ট করা হয়েছে।
+                    </p>
+                  )}
                   {backendStatus.placementsPreview.length === 0 ? (
                     <p className="text-xs text-slate-400">
                       No placements returned by Adsterra API.

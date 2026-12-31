@@ -43,6 +43,7 @@ export const DEFAULT_COOLDOWN_SEC = 18 * 3600;
 export const MULTI5_PLAN_ID = 'multi_5';
 export const MULTI5_PRICE_BDT = 50;
 export const MULTI5_CONCURRENT_LINKS = 5;
+export const MAX_LINKS_PER_USER = 20;
 export const BYTES_PER_MB = 1024 * 1024;
 export const PROXY_UNLOCK_PLAN_ID = 'proxy_unlock';
 export const PROXY_100PTS_PLAN_ID = 'proxy_100pts';
@@ -1652,6 +1653,17 @@ export async function submitLink(params: {
       )
     ) {
       throw new DomainError(`Domain "${validation.domain}" is blocked by platform policy.`, 403);
+    }
+
+    const existingOwned = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(links)
+      .where(eq(links.ownerId, params.uid));
+    if ((existingOwned[0]?.count ?? 0) >= MAX_LINKS_PER_USER) {
+      throw new DomainError(
+        `Maximum ${MAX_LINKS_PER_USER} links allowed per account. Delete an existing link to add a new one.`,
+        400
+      );
     }
 
     const dup = await db
@@ -3318,6 +3330,17 @@ export async function createUserSmartlink(params: {
     const resolvedUrl = urlCheck.url || urlCheck.normalizedUrl;
     if (!urlCheck.valid || !resolvedUrl || !urlCheck.domain) {
       throw new DomainError(urlCheck.error || 'Please enter a valid Smartlink URL.');
+    }
+
+    const existingSmartlinks = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(userSmartlinks)
+      .where(eq(userSmartlinks.ownerUserId, params.uid));
+    if ((existingSmartlinks[0]?.count ?? 0) >= MAX_LINKS_PER_USER) {
+      throw new DomainError(
+        `Maximum ${MAX_LINKS_PER_USER} links allowed per account. Delete an existing link to add a new one.`,
+        400
+      );
     }
 
     const id = crypto.randomUUID();

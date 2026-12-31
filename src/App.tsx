@@ -25,6 +25,7 @@ import { auth } from './firebase';
 import { logoutUser, requestPasswordReset } from './services/authService';
 import {
   DEFAULT_SPAM_COOLDOWN_SEC,
+  MAX_LINKS_PER_USER,
   clampSafeCooldownSec,
   deleteLinkSecure,
   fetchAdminRoleStatus,
@@ -1461,8 +1462,11 @@ export default function App() {
             normalized,
             category: candidate.category || 'Other',
           });
-          if (dedupedBatch.length >= 10) break;
+          if (dedupedBatch.length >= MAX_LINKS_PER_USER) break;
         }
+
+        let personalCount = personalSmartlinks.length;
+        let communityCount = mySubmittedLinks.length;
 
         for (const entry of dedupedBatch) {
           const trimmedTitle = entry.title.trim();
@@ -1471,9 +1475,10 @@ export default function App() {
               ? trimmedTitle.slice(0, 80)
               : `${trimmedTitle || 'Adsterra'} Smartlink`.slice(0, 80);
 
-          // 1. Persist in userSmartlinks so Smartlinks remain visible in AdsterraScreen even after API disconnect
+          // 1. Persist in userSmartlinks (strictly capped at first 20 per account)
           if (
             !options?.skipPersonalPersist &&
+            personalCount < MAX_LINKS_PER_USER &&
             !knownPersonalUrls.has(entry.normalized) &&
             !knownPersonalUrls.has(entry.url) &&
             !attemptedPersonalSaveUrlsRef.current.has(entry.normalized)
@@ -1487,13 +1492,15 @@ export default function App() {
                 category: entry.category,
               });
               knownPersonalUrls.add(entry.normalized);
+              personalCount += 1;
             } catch {
-              // Ignore personal persistence error and continue publishing to community
+              // Ignore personal persistence error (e.g. cap reached) and continue
             }
           }
 
-          // 2. Auto-publish live (approved) in Community links so everyone receives it immediately
+          // 2. Auto-publish live (approved) in Community links (strictly capped at first 20 per account)
           if (
+            communityCount >= MAX_LINKS_PER_USER ||
             knownCommunityUrls.has(entry.normalized) ||
             knownCommunityUrls.has(entry.url) ||
             suppressed.has(entry.normalized) ||
@@ -1518,9 +1525,10 @@ export default function App() {
               targetGeos: DEFAULT_TIER1_TARGET_GEOS,
             });
             publishedCount += 1;
+            communityCount += 1;
             knownCommunityUrls.add(entry.normalized);
           } catch {
-            // Skip duplicate or validation-rejected URLs silently
+            // Skip duplicate, limit-reached, or validation-rejected URLs silently
           }
         }
       } finally {

@@ -23,6 +23,7 @@ export const ADMIN_EMAIL = SUPER_ADMIN_EMAIL;
 export const MIN_COOLDOWN_SEC = 12 * 3600;
 export const MAX_COOLDOWN_SEC = 24 * 3600;
 export const DEFAULT_SPAM_COOLDOWN_SEC = 18 * 3600;
+export const MAX_LINKS_PER_USER = 20;
 
 // Exact 20 countries configured in the Rainproxy pool (strictly excluding BD)
 const RANDOM_PROXY_COUNTRIES = [

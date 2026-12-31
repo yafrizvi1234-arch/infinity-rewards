@@ -202,15 +202,18 @@ function toSafeStatusPayload(record: VaultSafeInput | null | undefined) {
       lastSyncedAtMs: null as number | null,
     };
   }
+  const cappedPlacements = Array.isArray(record.placementsPreview)
+    ? record.placementsPreview.slice(0, repo.MAX_LINKS_PER_USER)
+    : [];
   return {
     backendReachable: true,
     hasApiKey: true,
     apiKeyHint: record.keyHint,
     apiVerified: record.apiVerified,
     verifiedDomainsCount: record.verifiedDomainsCount,
-    verifiedPlacementsCount: record.verifiedPlacementsCount,
+    verifiedPlacementsCount: Math.min(record.verifiedPlacementsCount, repo.MAX_LINKS_PER_USER),
     domainsPreview: record.domainsPreview,
-    placementsPreview: record.placementsPreview,
+    placementsPreview: cappedPlacements,
     statsSummary: (record.statsSummary as StatsSummary | null) ?? null,
     detailedStats: (record.detailedStats as AdsterraDetailedStats | null) ?? null,
     lastSyncedAtMs: record.lastSyncedAtMs ?? null,
@@ -663,7 +666,9 @@ async function fetchAdsterraOfficialSnapshot(apiKey: string): Promise<{
     title: String(d.title ?? 'Domain').slice(0, 80),
   }));
 
-  const placementsPreview: PlacementPreviewItem[] = placementItems.slice(0, 100).map((p) => {
+  const placementsPreview: PlacementPreviewItem[] = placementItems
+    .slice(0, repo.MAX_LINKS_PER_USER)
+    .map((p) => {
     const rawCandidate = [
       p.url,
       p.direct_url,
@@ -749,7 +754,7 @@ async function fetchAdsterraOfficialSnapshot(apiKey: string): Promise<{
 
   return {
     domainsCount: domainItems.length,
-    placementsCount: placementItems.length,
+    placementsCount: Math.min(placementItems.length, repo.MAX_LINKS_PER_USER),
     domainsPreview,
     placementsPreview,
     statsSummary,
