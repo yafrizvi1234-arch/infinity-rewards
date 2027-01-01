@@ -361,6 +361,7 @@ export default function App() {
   const lastForceCheckedRef = useRef<{ key: string; at: number } | null>(null);
   const lastIdentityKeyRef = useRef<string | null>(null);
   const visitStatsQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const lastCreditWriteAtRef = useRef<number>(0);
   const attemptedAutoPublishUrlsRef = useRef<Set<string>>(new Set());
   const attemptedPersonalSaveUrlsRef = useRef<Set<string>>(new Set());
   const autoPublishInFlightRef = useRef<boolean>(false);
@@ -690,9 +691,16 @@ export default function App() {
       handleListenerError,
       (credits) => {
         if (!cancelled) {
-          setState((prev) =>
-            prev.visitCredits === credits ? prev : { ...prev, visitCredits: credits }
-          );
+          setState((prev) => {
+            if (prev.visitCredits === credits) return prev;
+            if (
+              credits < prev.visitCredits &&
+              Date.now() - lastCreditWriteAtRef.current < 5000
+            ) {
+              return prev;
+            }
+            return { ...prev, visitCredits: credits };
+          });
         }
       },
       (proxyEnt) => {
@@ -728,14 +736,21 @@ export default function App() {
       (summary) => {
         if (!cancelled) {
           setReferralsList(summary.referrals || []);
-          setState((prev) => ({
-            ...prev,
-            referralCode: summary.referralCode || prev.referralCode,
-            referredByUid: summary.referredByUid,
-            referralCount: summary.referralCount,
-            referralCreditsEarned: summary.referralCreditsEarned,
-            visitCredits: summary.visitCredits,
-          }));
+          setState((prev) => {
+            const nextCredits =
+              summary.visitCredits < prev.visitCredits &&
+              Date.now() - lastCreditWriteAtRef.current < 5000
+                ? prev.visitCredits
+                : summary.visitCredits;
+            return {
+              ...prev,
+              referralCode: summary.referralCode || prev.referralCode,
+              referredByUid: summary.referredByUid,
+              referralCount: summary.referralCount,
+              referralCreditsEarned: summary.referralCreditsEarned,
+              visitCredits: nextCredits,
+            };
+          });
         }
       },
       handleListenerError
@@ -1145,6 +1160,7 @@ export default function App() {
                 );
               }
             }
+            lastCreditWriteAtRef.current = Date.now();
             latestWorkspaceRef.current = {
               ...snapshot,
               demoPoints: snapshot.demoPoints + 10,

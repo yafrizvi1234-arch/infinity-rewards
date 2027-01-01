@@ -209,8 +209,30 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
   const [frameStatusByUrl, setFrameStatusByUrl] = useState<
     Record<string, 'checking' | 'embeddable' | 'blocked'>
   >({});
-  const [forceFrameUrls, setForceFrameUrls] = useState<Record<string, boolean>>({});
+  const [isBraveBrowser, setIsBraveBrowser] = useState(false);
+  const [dismissedBraveBanner, setDismissedBraveBanner] = useState(false);
   const probedUrlsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    let active = true;
+    const nav =
+      typeof navigator !== 'undefined'
+        ? (navigator as Navigator & {
+            brave?: { isBrave?: () => Promise<boolean> };
+          })
+        : null;
+    if (nav?.brave?.isBrave) {
+      void nav.brave
+        .isBrave()
+        .then((res) => {
+          if (active && res) setIsBraveBrowser(true);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const cursorRef = useRef(0);
   const elapsedActiveMsRef = useRef(0);
@@ -720,6 +742,10 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
     const key = makeBdTabKey(itemId);
     setOpenedBdTabKeys((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   };
+  const unopenedBdDirectItems = openedBdDirectItems.filter(
+    (it) => !openedBdTabKeys[makeBdTabKey(it.id)]
+  );
+  const nextUnopenedBdItem = unopenedBdDirectItems[0] ?? null;
   const pillInlineStyle: React.CSSProperties | undefined =
     isCompactMinimized && pillPos && !showNativeVideo
       ? { left: pillPos.x, top: pillPos.y, right: 'auto', bottom: 'auto' }
@@ -1045,7 +1071,13 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
           )}
 
           {activeItems.length > 0 ? (
-            <div className={showPreview || isExpanded ? 'flex min-h-0 flex-1 flex-col border-t border-white/10 bg-[#040713]/90' : 'pointer-events-none h-0 overflow-hidden opacity-0'}>
+            <div
+              className={
+                showPreview || isExpanded
+                  ? 'flex min-h-0 flex-1 flex-col border-t border-white/10 bg-[#040713]/90'
+                  : 'pointer-events-none fixed top-0 -left-[9999px] h-[260px] w-[360px] opacity-0'
+              }
+            >
               <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/10 bg-[#050817]/95 px-2.5 py-1.5">
                 {activeItems.map((item, idx) => {
                   const openAtMs = openAtMsById[item.id] ?? 0;
@@ -1124,7 +1156,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
 
                   const bdTabOpened = Boolean(openedBdTabKeys[makeBdTabKey(item.id)]);
                   const frameStatus = frameStatusByUrl[item.url] ?? 'checking';
-                  const isFrameBlocked = frameStatus === 'blocked' && !forceFrameUrls[item.url];
+                  const isFrameBlocked = frameStatus === 'blocked';
 
                   return (
                     <div
@@ -1138,6 +1170,25 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                     >
                       {isBdDirect && safeItemUrl ? (
                         <>
+                          {isFocused && isBraveBrowser && hasAnyBdDirectInBatch && !dismissedBraveBanner && (
+                            <div
+                              role="status"
+                              className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-amber-400/50 bg-amber-500/18 px-2.5 py-1 text-[10px] leading-snug text-amber-100"
+                            >
+                              <span>
+                                Brave Shields চালু থাকলে Adsterra অ্যাড ব্লক হয় — Shields অফ করুন বা Chrome ব্যবহার করুন।
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setDismissedBraveBanner(true)}
+                                aria-label="Dismiss Brave notice"
+                                className="shrink-0 rounded border border-amber-300/35 px-1.5 py-0.5 text-[9px] font-bold text-amber-100 hover:bg-amber-400/20"
+                              >
+                                OK
+                              </button>
+                            </div>
+                          )}
+
                           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-2">
                               <ProgressRing
@@ -1152,7 +1203,7 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                                 <div className="flex flex-wrap items-center gap-1">
                                   <span
                                     className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
-                                      frameStatus === 'blocked'
+                                      isFrameBlocked
                                         ? 'border-[#FF2E93]/50 bg-[#FF2E93]/18 text-[#FF9AD0]'
                                         : frameStatus === 'embeddable'
                                           ? 'border-[#00FF87]/45 bg-[#00FF87]/15 text-[#00FF87]'
@@ -1160,22 +1211,22 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                                     }`}
                                   >
                                     <Globe className="h-2.5 w-2.5" />
-                                    {frameStatus === 'blocked'
+                                    {isFrameBlocked
                                       ? 'BD Tab Needed'
                                       : frameStatus === 'embeddable'
                                         ? 'In-Frame OK'
-                                        : 'Checking…'}
+                                        : 'Loading Frame'}
                                   </span>
                                   <span className="truncate text-xs font-bold text-white">
                                     {item.domain || item.title}
                                   </span>
                                 </div>
                                 <p className="truncate text-[10px] text-slate-400">
-                                  {frameStatus === 'blocked'
-                                    ? 'Frame blocked by site · Tap Open BD Tab for real impression'
+                                  {isFrameBlocked
+                                    ? 'Frame header restricted · Tap Open BD Tab for real tab hit'
                                     : frameStatus === 'embeddable'
-                                      ? 'Auto-verified embeddable · Loading in-frame on BD IP'
-                                      : `Owner has 0 MB Proxy Data · Auto-checking frame support`}
+                                      ? 'Auto-loading live in-frame on BD IP (or tap Open BD Tab)'
+                                      : 'Loading directly in-frame on your BD IP'}
                                 </p>
                               </div>
                             </div>
@@ -1188,7 +1239,9 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                               className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
                                 bdTabOpened
                                   ? 'border-[#00F5FF]/55 bg-[#00F5FF]/18 text-[#67E8F9] hover:bg-[#00F5FF]/28'
-                                  : 'border-[#00FF87]/65 bg-[#00FF87]/20 text-[#00FF87] shadow-[0_0_12px_-4px_rgba(0,255,135,0.55)] hover:bg-[#00FF87]/30'
+                                  : isFrameBlocked
+                                    ? 'border-[#FF2E93]/70 bg-[#FF2E93]/25 text-[#FF9AD0] shadow-[0_0_12px_-4px_rgba(255,46,147,0.6)] hover:bg-[#FF2E93]/35'
+                                    : 'border-[#00FF87]/65 bg-[#00FF87]/20 text-[#00FF87] shadow-[0_0_12px_-4px_rgba(0,255,135,0.55)] hover:bg-[#00FF87]/30'
                               }`}
                             >
                               {bdTabOpened ? (
@@ -1205,100 +1258,87 @@ export const BottomVisitDock: React.FC<BottomVisitDockProps> = ({
                             </a>
                           </div>
 
-                          {isFrameBlocked ? (
-                            <div className="relative flex min-h-[135px] flex-1 flex-col items-center justify-center gap-2.5 rounded-xl border border-[#FF2E93]/40 bg-gradient-to-br from-[#0d1028] via-[#130d24] to-[#081221] p-4 text-center">
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#FF2E93]/45 bg-[#FF2E93]/15 px-2 py-0.5 text-[10px] font-bold text-[#FF9AD0]">
-                                <ExternalLink className="h-3 w-3" />
-                                Auto-Detected: Frame Blocked
-                              </span>
-                              <p className="max-w-xs text-xs font-medium text-slate-200">
-                                এই লিংকটি ফ্রেমের ভেতরে ব্লক হয় — নিচের বাটনে চাপলেই আসল BD ট্যাবে খুলে ইম্প্রেশন কাউন্ট হবে।
-                              </p>
-                              <div className="flex flex-wrap items-center justify-center gap-2">
+                          <div className="relative min-h-[135px] flex-1 overflow-hidden rounded-xl border border-white/15 bg-white">
+                            <iframe
+                              key={`${item.id}-${sessionNonce}-${openAtMs}`}
+                              src={safeItemUrl}
+                              title={`BD direct visit ${item.domain || item.title}`}
+                              referrerPolicy="no-referrer-when-downgrade"
+                              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation allow-downloads"
+                              allow="autoplay; fullscreen; picture-in-picture"
+                              loading="eager"
+                              className="h-full w-full border-0 bg-white"
+                            />
+                            {isFocused && isFrameBlocked && !bdTabOpened && (
+                              <div className="pointer-events-auto absolute inset-x-2 bottom-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#FF2E93]/60 bg-[#090d20]/92 px-2.5 py-1.5 text-[10px] text-slate-100 backdrop-blur-sm">
+                                <span className="min-w-0 flex-1 font-medium text-[#FF9AD0]">
+                                  ব্ল্যাংক দেখলে আসল ট্যাবে খুলুন:
+                                </span>
                                 <a
                                   href={safeItemUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   onClick={() => markBdTabOpened(item.id)}
-                                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#00FF87]/70 bg-[#00FF87]/22 px-4 py-2 text-xs font-extrabold text-[#00FF87] shadow-[0_0_18px_-4px_rgba(0,255,135,0.65)] transition-transform hover:scale-[1.02] hover:bg-[#00FF87]/32 active:scale-[0.98]"
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#00FF87]/70 bg-[#00FF87]/22 px-2.5 py-1 font-bold text-[#00FF87] hover:bg-[#00FF87]/32"
                                 >
-                                  {bdTabOpened ? (
-                                    <>
-                                      <CheckCircle2 className="h-4 w-4" />
-                                      <span>আসল ট্যাবে খোলা হয়েছে ✓</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <ExternalLink className="h-4 w-4" />
-                                      <span>Open BD Tab (Recommended)</span>
-                                    </>
-                                  )}
+                                  <ExternalLink className="h-3 w-3" />
+                                  <span>Open BD Tab</span>
                                 </a>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setForceFrameUrls((prev) => ({
-                                      ...prev,
-                                      [item.url]: true,
-                                    }))
-                                  }
-                                  className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-2 text-[10px] font-semibold text-slate-300 hover:bg-white/10"
-                                >
-                                  Try Frame
-                                </button>
                               </div>
-                            </div>
-                          ) : (
-                            <div className="relative min-h-[135px] flex-1 overflow-hidden rounded-xl border border-white/15 bg-white">
-                              <iframe
-                                key={`${item.id}-${sessionNonce}-${openAtMs}`}
-                                src={safeItemUrl}
-                                title={`BD direct visit ${item.domain || item.title}`}
-                                referrerPolicy="strict-origin-when-cross-origin"
-                                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
-                                allow="autoplay; fullscreen; picture-in-picture"
-                                loading="eager"
-                                className="h-full w-full border-0 bg-white"
-                              />
-                              {isFocused && (
-                                <div className="pointer-events-none absolute right-2 bottom-2 left-2 flex justify-center sm:left-auto">
-                                  <span className="rounded-md border border-slate-900/20 bg-slate-950/85 px-2 py-0.5 text-center text-[9px] font-semibold text-amber-200 backdrop-blur-sm">
-                                    ব্ল্যাংক দেখলে উপরে &quot;Open BD Tab&quot; চাপুন — আসল ট্যাবে ইম্প্রেশন কাউন্ট হবে
-                                  </span>
-                                </div>
-                              )}
-                            </div>
-                          )}
+                            )}
+                            {isFocused && !isFrameBlocked && (
+                              <div className="pointer-events-none absolute right-2 bottom-2 left-2 flex justify-center sm:left-auto">
+                                <span className="rounded-md border border-slate-900/20 bg-slate-950/85 px-2 py-0.5 text-center text-[9px] font-semibold text-amber-200 backdrop-blur-sm">
+                                  ব্ল্যাংক দেখলে উপরে &quot;Open BD Tab&quot; চাপুন — আসল ট্যাবে ইম্প্রেশন কাউন্ট হবে
+                                </span>
+                              </div>
+                            )}
+                          </div>
 
                           {isFocused && openedBdDirectItems.length > 1 && (
-                            <div className="flex shrink-0 flex-wrap items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-100">
-                              <span className="font-bold text-amber-200">
-                                Quick BD Tabs ({openedBdDirectItems.length}):
-                              </span>
-                              {openedBdDirectItems.map((bdItem, bdIdx) => {
-                                const opened = Boolean(openedBdTabKeys[makeBdTabKey(bdItem.id)]);
-                                return (
-                                  <a
-                                    key={bdItem.id}
-                                    href={bdItem.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={() => markBdTabOpened(bdItem.id)}
-                                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-bold transition-colors ${
-                                      opened
-                                        ? 'border-[#00F5FF]/45 bg-[#00F5FF]/15 text-[#67E8F9]'
-                                        : 'border-[#00FF87]/45 bg-[#00FF87]/15 text-[#00FF87] hover:bg-[#00FF87]/25'
-                                    }`}
-                                  >
-                                    {opened ? (
-                                      <CheckCircle2 className="h-2.5 w-2.5" />
-                                    ) : (
-                                      <ExternalLink className="h-2.5 w-2.5" />
-                                    )}
-                                    <span>#{bdIdx + 1}</span>
-                                  </a>
-                                );
-                              })}
+                            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-100">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-amber-200">
+                                  Quick BD Tabs ({openedBdDirectItems.length}):
+                                </span>
+                                {openedBdDirectItems.map((bdItem, bdIdx) => {
+                                  const opened = Boolean(openedBdTabKeys[makeBdTabKey(bdItem.id)]);
+                                  return (
+                                    <a
+                                      key={bdItem.id}
+                                      href={bdItem.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={() => markBdTabOpened(bdItem.id)}
+                                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-bold transition-colors ${
+                                        opened
+                                          ? 'border-[#00F5FF]/45 bg-[#00F5FF]/15 text-[#67E8F9]'
+                                          : 'border-[#00FF87]/45 bg-[#00FF87]/15 text-[#00FF87] hover:bg-[#00FF87]/25'
+                                      }`}
+                                    >
+                                      {opened ? (
+                                        <CheckCircle2 className="h-2.5 w-2.5" />
+                                      ) : (
+                                        <ExternalLink className="h-2.5 w-2.5" />
+                                      )}
+                                      <span>#{bdIdx + 1}</span>
+                                    </a>
+                                  );
+                                })}
+                              </div>
+
+                              {nextUnopenedBdItem && (
+                                <a
+                                  href={nextUnopenedBdItem.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => markBdTabOpened(nextUnopenedBdItem.id)}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#00FF87]/70 bg-[#00FF87]/22 px-2 py-0.5 font-extrabold text-[#00FF87] hover:bg-[#00FF87]/32"
+                                >
+                                  <ExternalLink className="h-2.5 w-2.5" />
+                                  <span>Next Tab ({unopenedBdDirectItems.length})</span>
+                                </a>
+                              )}
                             </div>
                           )}
 

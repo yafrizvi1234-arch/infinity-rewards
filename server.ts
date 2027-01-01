@@ -1002,22 +1002,20 @@ async function triggerVisit(
 
 async function dispatchReleasedPendingImpressions(ownerUid: string): Promise<{
   releasedCount: number;
-  remainingCredits: number;
+  remainingCredits: number | null;
   releasedDirectUrls: string[];
 }> {
+  const ownerProxyUnlocked = await repo.isUserProxyUnlocked(ownerUid);
+  if (!ownerProxyUnlocked) {
+    // Owner has 0 MB Proxy Data: NEVER claim/burn their earned CR in self-loop
+    // and never return their own URL back to their own browser.
+    // Keeping visitCredits > 0 puts the owner into fundedOwners so OTHER real users
+    // visit their links directly in BD Direct mode and deduct 1 CR per real visit.
+    return { releasedCount: 0, remainingCredits: null, releasedDirectUrls: [] };
+  }
+
   const { claimed, remainingCredits } = await repo.claimPendingImpressionsForOwner(ownerUid);
   if (claimed.length > 0) {
-    const ownerProxyUnlocked = await repo.isUserProxyUnlocked(ownerUid);
-    if (!ownerProxyUnlocked) {
-      const releasedDirectUrls = claimed
-        .map((c) => (typeof c?.targetUrl === 'string' ? c.targetUrl.trim() : ''))
-        .filter((u) => /^https?:\/\//i.test(u))
-        .slice(0, 5);
-      console.log(
-        `[visit] Released ${claimed.length} BD direct impression(s) to browser — owner=${ownerUid.slice(0, 8)} has 0 MB Proxy Data.`
-      );
-      return { releasedCount: claimed.length, remainingCredits, releasedDirectUrls };
-    }
     // Strictly sequential (concurrency = 1) with a 1s post-visit cooldown via shared queue
     for (const current of claimed) {
       if (current?.targetUrl && /^https?:\/\//i.test(current.targetUrl)) {
@@ -1342,7 +1340,10 @@ export function createApp() {
       const released = await dispatchReleasedPendingImpressions(req.verifiedUser!.uid);
       res.json({
         ...result,
-        visitCredits: released.remainingCredits,
+        visitCredits:
+          typeof released.remainingCredits === 'number'
+            ? released.remainingCredits
+            : result.visitCredits,
         releasedImpressionsCount: released.releasedCount,
         releasedDirectUrls: released.releasedDirectUrls,
         proxyVisit: null,
@@ -1434,14 +1435,12 @@ export function createApp() {
     }
   });
 
-  const FRAME_CHECK_TTL_MS = 30 * 60 * 1000;
+  const FRAME_CHECK_TTL_MS = 15 * 60 * 1000;
   const FRAME_CHECK_MAX_CACHE = 500;
   const frameCheckCache = new Map<
     string,
     { embeddable: boolean; reason: string; expiresAt: number }
   >();
-  const KNOWN_FRAME_BLOCKED_HOST_RE =
-    /(effectivegatecpm|profitableratecpm|highperformanceformat|topcreativeformat|effectivecpm|highrevenuegate|profitabledisplaynetwork|cpmrevenue|adsterra)\./i;
 
   function evaluateFrameHeaders(headers: Headers): { blocked: boolean; reason: string } {
     const xfo = (headers.get('x-frame-options') || '').toLowerCase().trim();
@@ -1453,9 +1452,8 @@ export function createApp() {
       const match = csp.match(/frame-ancestors\s+([^;]+)/i);
       if (match && match[1]) {
         const val = match[1].toLowerCase().trim();
-        // Only treat wildcard * as universally embeddable
         const tokens = val.split(/\s+/);
-        if (!tokens.includes('*')) {
+        if (!tokens.includes('*') && !tokens.includes('https:')) {
           return { blocked: true, reason: `csp frame-ancestors: ${val.slice(0, 40)}` };
         }
       }
@@ -1484,28 +1482,29 @@ export function createApp() {
       let embeddable = true;
       let reason = 'embeddable';
 
-      if (KNOWN_FRAME_BLOCKED_HOST_RE.test(initialCheck.domain || '')) {
-        embeddable = false;
-        reason = 'ad-network-direct-link';
-      } else {
-        for (let hop = 0; hop < 3; hop++) {
-          const hopCheck = validateAndNormalizeUrl(currentUrl);
-          if (!hopCheck.valid || !hopCheck.url) {
-            embeddable = false;
-            reason = 'blocked-redirect';
-            break;
-          }
-          if (KNOWN_FRAME_BLOCKED_HOST_RE.test(hopCheck.domain || '')) {
-            embeddable = false;
-            reason = 'ad-network-redirect';
-            break;
-          }
+      for (let hop = 0; hop < 5; hop++) {
+        const hopCheck = validateAndNormalizeUrl(currentUrl);
+        if (!hopCheck.valid || !hopCheck.url) {
+          embeddable = false;
+          reason = 'blocked-redirect';
+          break;
+        }
 
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 3500);
-          try {
-            let resp = await fetch(hopCheck.url, {
-              method: 'HEAD',
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        try {
+          let resp = await fetch(hopCheck.url, {
+            method: 'HEAD',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
+            },
+          });
+          if (resp.status === 405 || resp.status === 501 || resp.status === 403) {
+            resp = await fetch(hopCheck.url, {
+              method: 'GET',
               redirect: 'manual',
               signal: controller.signal,
               headers: {
@@ -1513,46 +1512,34 @@ export function createApp() {
                   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
               },
             });
-            if (resp.status === 405 || resp.status === 501 || resp.status === 403) {
-              resp = await fetch(hopCheck.url, {
-                method: 'GET',
-                redirect: 'manual',
-                signal: controller.signal,
-                headers: {
-                  'User-Agent':
-                    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
-                },
-              });
-              // Cancel body immediately to avoid downloading payload
-              void resp.body?.cancel().catch(() => {});
-            }
+            void resp.body?.cancel().catch(() => {});
+          }
 
-            const headerVerdict = evaluateFrameHeaders(resp.headers);
-            if (headerVerdict.blocked) {
-              embeddable = false;
-              reason = headerVerdict.reason;
+          const headerVerdict = evaluateFrameHeaders(resp.headers);
+          if (headerVerdict.blocked) {
+            embeddable = false;
+            reason = headerVerdict.reason;
+            break;
+          }
+
+          if (resp.status >= 300 && resp.status < 400) {
+            const loc = resp.headers.get('location');
+            if (!loc) break;
+            try {
+              currentUrl = new URL(loc, hopCheck.url).toString();
+              continue;
+            } catch {
               break;
             }
-
-            if (resp.status >= 300 && resp.status < 400) {
-              const loc = resp.headers.get('location');
-              if (!loc) break;
-              try {
-                currentUrl = new URL(loc, hopCheck.url).toString();
-                continue;
-              } catch {
-                break;
-              }
-            }
-            break;
-          } catch {
-            // Network/timeout error probing target -> recommend real BD tab for reliability
-            embeddable = false;
-            reason = 'probe-unreachable';
-            break;
-          } finally {
-            clearTimeout(timer);
           }
+          break;
+        } catch {
+          // If server probe is blocked/unreachable, still allow client BD browser to load in iframe
+          embeddable = true;
+          reason = 'probe-inconclusive';
+          break;
+        } finally {
+          clearTimeout(timer);
         }
       }
 
@@ -1923,7 +1910,7 @@ export function createApp() {
           adminEmail: req.verifiedUser!.email,
         });
         let releasedImpressionsCount = 0;
-        if (decision === 'approved' && reviewResult && reviewResult.creditsAdded > 0) {
+        if (decision === 'approved' && reviewResult) {
           const released = await dispatchReleasedPendingImpressions(reviewResult.uid);
           releasedImpressionsCount = released.releasedCount;
         }
